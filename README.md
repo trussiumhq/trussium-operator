@@ -253,6 +253,17 @@ See:
 - [docs/UPGRADES.md](docs/UPGRADES.md)
 - [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md)
 
+## Optional MCP Sandbox
+
+Set `spec.mcpSandbox.enabled: true` on a `TrussiumRuntime` to reconcile a
+companion `<name>-mcp-sandbox` `Deployment`, `ClusterIP` `Service` (default port
+`8080`), and `NetworkPolicy` (allowing ingress only from runtime pods):
+
+- `spec.mcpSandbox.image`: optional override (defaults to `ghcr.io/trussiumhq/trussium-mcp-sandbox:v0.1.1`).
+- `spec.mcpSandbox.secretRef`: Secret reference for `MCP_SANDBOX_TOKEN` (defaults to `trussium-mcp-sandbox` / `token`).
+- `spec.mcpSandbox.screenshotMaxDim`: optional `SCREENSHOT_MAX_DIM` downscaling cap.
+- `spec.mcpSandbox.networkPolicy.enabled`: defaults to `true`.
+
 ## Roadmap
 
 The public operator roadmap is maintained in [ROADMAP.md](ROADMAP.md).
