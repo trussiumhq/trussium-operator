@@ -33,6 +33,8 @@ import (
 	runtimev1alpha1 "github.com/trussiumhq/trussium-operator/api/v1alpha1"
 )
 
+const testMCPSandboxName = "demo-mcp-sandbox"
+
 func TestBuildMCPSandboxResources(t *testing.T) {
 	rt := &runtimev1alpha1.TrussiumRuntime{
 		ObjectMeta: metav1.ObjectMeta{Name: "demo", Namespace: "trussium-system"},
@@ -46,8 +48,8 @@ func TestBuildMCPSandboxResources(t *testing.T) {
 	}
 
 	dep := buildMCPSandboxDeployment(rt)
-	if dep.Name != "demo-mcp-sandbox" {
-		t.Fatalf("expected demo-mcp-sandbox deployment, got %q", dep.Name)
+	if dep.Name != testMCPSandboxName {
+		t.Fatalf("expected %s deployment, got %q", testMCPSandboxName, dep.Name)
 	}
 	var sawMaxDim bool
 	for _, e := range dep.Spec.Template.Spec.Containers[0].Env {
@@ -65,7 +67,7 @@ func TestBuildMCPSandboxResources(t *testing.T) {
 	}
 
 	np := buildMCPSandboxNetworkPolicy(rt)
-	if np.Name != "demo-mcp-sandbox" || len(np.Spec.Ingress) != 1 || len(np.Spec.Egress) != 2 {
+	if np.Name != testMCPSandboxName || len(np.Spec.Ingress) != 1 || len(np.Spec.Egress) != 2 {
 		t.Fatalf("unexpected NetworkPolicy spec: %+v", np.Spec)
 	}
 }
@@ -90,7 +92,7 @@ func TestReconcileMCPSandboxLifecycle(t *testing.T) {
 		t.Fatalf("reconcileMCPSandbox create failed: %v", err)
 	}
 
-	key := types.NamespacedName{Name: "demo-mcp-sandbox", Namespace: "default"}
+	key := types.NamespacedName{Name: testMCPSandboxName, Namespace: "default"}
 	if err := c.Get(ctx, key, &appsv1.Deployment{}); err != nil {
 		t.Fatalf("expected Deployment to exist: %v", err)
 	}

@@ -37,6 +37,9 @@ import (
 )
 
 const (
+	labelAppName     = "app.kubernetes.io/name"
+	labelAppInstance = "app.kubernetes.io/instance"
+
 	runtimeContainerName = "trussium"
 	runtimeHTTPPortName  = "http"
 	runtimeHTTPPort      = int32(9000)
@@ -74,8 +77,8 @@ func runtimeLabels(
 	runtimeResource *runtimev1alpha1.TrussiumRuntime,
 ) map[string]string {
 	return map[string]string{
-		"app.kubernetes.io/name":       runtimeContainerName,
-		"app.kubernetes.io/instance":   runtimeResource.Name,
+		labelAppName:                   runtimeContainerName,
+		labelAppInstance:               runtimeResource.Name,
 		"app.kubernetes.io/component":  "runtime",
 		"app.kubernetes.io/managed-by": "trussium-operator",
 	}
@@ -87,8 +90,8 @@ func runtimeSelectorLabels(
 	runtimeResource *runtimev1alpha1.TrussiumRuntime,
 ) map[string]string {
 	return map[string]string{
-		"app.kubernetes.io/name":     runtimeContainerName,
-		"app.kubernetes.io/instance": runtimeResource.Name,
+		labelAppName:     runtimeContainerName,
+		labelAppInstance: runtimeResource.Name,
 	}
 }
 

@@ -46,15 +46,15 @@ func mcpSandboxName(runtimeResource *runtimev1alpha1.TrussiumRuntime) string {
 
 func mcpSandboxSelectorLabels(runtimeResource *runtimev1alpha1.TrussiumRuntime) map[string]string {
 	return map[string]string{
-		"app.kubernetes.io/name":     "trussium-mcp-sandbox",
-		"app.kubernetes.io/instance": runtimeResource.Name,
+		labelAppName:     "trussium-mcp-sandbox",
+		labelAppInstance: runtimeResource.Name,
 	}
 }
 
 func mcpSandboxLabels(runtimeResource *runtimev1alpha1.TrussiumRuntime) map[string]string {
 	return map[string]string{
-		"app.kubernetes.io/name":       "trussium-mcp-sandbox",
-		"app.kubernetes.io/instance":   runtimeResource.Name,
+		labelAppName:                   "trussium-mcp-sandbox",
+		labelAppInstance:               runtimeResource.Name,
 		"app.kubernetes.io/component":  "mcp-sandbox",
 		"app.kubernetes.io/managed-by": "trussium-operator",
 	}
