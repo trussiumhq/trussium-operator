@@ -259,6 +259,50 @@ type SchedulingSpec struct {
 	Affinity *corev1.Affinity `json:"affinity,omitempty"`
 }
 
+// MCPSandboxNetworkPolicySpec configures ingress/egress isolation for the MCP sandbox.
+type MCPSandboxNetworkPolicySpec struct {
+	// Enabled creates a NetworkPolicy isolating the MCP sandbox when true (default true).
+	// +optional
+	// +kubebuilder:default=true
+	Enabled *bool `json:"enabled,omitempty"`
+}
+
+// MCPSandboxSpec defines an optional containerized trussium-mcp-sandbox sidecar deployment.
+type MCPSandboxSpec struct {
+	// Enabled deploys trussium-mcp-sandbox alongside the Trussium runtime when true.
+	// +optional
+	Enabled bool `json:"enabled,omitempty"`
+
+	// Image overrides the MCP sandbox container image (defaults to ghcr.io/trussiumhq/trussium-mcp-sandbox:v0.1.1).
+	// +optional
+	Image *RuntimeImageSpec `json:"image,omitempty"`
+
+	// Port configures the ClusterIP Service port exposed for the MCP sandbox (default 8080).
+	// +optional
+	// +kubebuilder:default=8080
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=65535
+	Port *int32 `json:"port,omitempty"`
+
+	// SecretRef references the Secret key providing MCP_SANDBOX_TOKEN.
+	// +optional
+	SecretRef *SecretKeyReference `json:"secretRef,omitempty"`
+
+	// ScreenshotMaxDim sets SCREENSHOT_MAX_DIM for downscaling high-DPI PNG screenshots.
+	// +optional
+	// +kubebuilder:validation:Minimum=64
+	// +kubebuilder:validation:Maximum=8192
+	ScreenshotMaxDim *int32 `json:"screenshotMaxDim,omitempty"`
+
+	// Resources defines compute resource requirements for the MCP sandbox container.
+	// +optional
+	Resources corev1.ResourceRequirements `json:"resources,omitempty"`
+
+	// NetworkPolicy configures optional NetworkPolicy isolation for MCP sandbox Pods.
+	// +optional
+	NetworkPolicy *MCPSandboxNetworkPolicySpec `json:"networkPolicy,omitempty"`
+}
+
 // TrussiumRuntimeSpec defines the desired state of a Trussium runtime.
 type TrussiumRuntimeSpec struct {
 	// Image selects the released Trussium runtime container image.
@@ -313,6 +357,10 @@ type TrussiumRuntimeSpec struct {
 	// Scheduling defines supported Kubernetes scheduling controls.
 	// +optional
 	Scheduling *SchedulingSpec `json:"scheduling,omitempty"`
+
+	// MCPSandbox configures an optional containerized trussium-mcp-sandbox deployment.
+	// +optional
+	MCPSandbox *MCPSandboxSpec `json:"mcpSandbox,omitempty"`
 }
 
 // TrussiumRuntimeStatus defines the observed state of TrussiumRuntime.

@@ -1,0 +1,288 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package controller
+
+import (
+	"fmt"
+	"strconv"
+
+	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/intstr"
+	"k8s.io/utils/ptr"
+
+	runtimev1alpha1 "github.com/trussiumhq/trussium-operator/api/v1alpha1"
+)
+
+const (
+	mcpSandboxDefaultRepo       = "ghcr.io/trussiumhq/trussium-mcp-sandbox"
+	mcpSandboxDefaultTag        = "v0.1.1"
+	mcpSandboxContainerName     = "mcp-sandbox"
+	mcpSandboxHTTPPort          = int32(8080)
+	mcpSandboxDefaultSecretName = "trussium-mcp-sandbox"
+	mcpSandboxDefaultSecretKey  = "token"
+	mcpSandboxWorkspaceMount    = "/workspace"
+)
+
+func mcpSandboxName(runtimeResource *runtimev1alpha1.TrussiumRuntime) string {
+	return fmt.Sprintf("%s-mcp-sandbox", runtimeResource.Name)
+}
+
+func mcpSandboxSelectorLabels(runtimeResource *runtimev1alpha1.TrussiumRuntime) map[string]string {
+	return map[string]string{
+		"app.kubernetes.io/name":     "trussium-mcp-sandbox",
+		"app.kubernetes.io/instance": runtimeResource.Name,
+	}
+}
+
+func mcpSandboxLabels(runtimeResource *runtimev1alpha1.TrussiumRuntime) map[string]string {
+	return map[string]string{
+		"app.kubernetes.io/name":       "trussium-mcp-sandbox",
+		"app.kubernetes.io/instance":   runtimeResource.Name,
+		"app.kubernetes.io/component":  "mcp-sandbox",
+		"app.kubernetes.io/managed-by": "trussium-operator",
+	}
+}
+
+func desiredMCPSandboxPort(spec *runtimev1alpha1.MCPSandboxSpec) int32 {
+	if spec != nil && spec.Port != nil {
+		return *spec.Port
+	}
+	return mcpSandboxHTTPPort
+}
+
+func desiredMCPSandboxImage(spec *runtimev1alpha1.MCPSandboxSpec) (string, corev1.PullPolicy) {
+	if spec != nil && spec.Image != nil {
+		policy := spec.Image.PullPolicy
+		if policy == "" {
+			policy = corev1.PullIfNotPresent
+		}
+		return runtimeImage(*spec.Image), policy
+	}
+	return mcpSandboxDefaultRepo + ":" + mcpSandboxDefaultTag, corev1.PullIfNotPresent
+}
+
+func desiredMCPSandboxSecretRef(spec *runtimev1alpha1.MCPSandboxSpec) (string, string) {
+	if spec != nil && spec.SecretRef != nil {
+		return spec.SecretRef.Name, spec.SecretRef.Key
+	}
+	return mcpSandboxDefaultSecretName, mcpSandboxDefaultSecretKey
+}
+
+func mcpSandboxNetworkPolicyEnabled(spec *runtimev1alpha1.MCPSandboxSpec) bool {
+	if spec != nil && spec.NetworkPolicy != nil && spec.NetworkPolicy.Enabled != nil {
+		return *spec.NetworkPolicy.Enabled
+	}
+	return true
+}
+
+func buildMCPSandboxDeployment(runtimeResource *runtimev1alpha1.TrussiumRuntime) *appsv1.Deployment {
+	spec := runtimeResource.Spec.MCPSandbox
+	name := mcpSandboxName(runtimeResource)
+	labels := mcpSandboxLabels(runtimeResource)
+	selector := mcpSandboxSelectorLabels(runtimeResource)
+	image, pullPolicy := desiredMCPSandboxImage(spec)
+	secretName, secretKey := desiredMCPSandboxSecretRef(spec)
+
+	env := []corev1.EnvVar{
+		{Name: "WORKSPACE_ROOT", Value: mcpSandboxWorkspaceMount},
+		{
+			Name: "MCP_SANDBOX_TOKEN",
+			ValueFrom: &corev1.EnvVarSource{
+				SecretKeyRef: &corev1.SecretKeySelector{
+					LocalObjectReference: corev1.LocalObjectReference{Name: secretName},
+					Key:                  secretKey,
+				},
+			},
+		},
+	}
+	if spec != nil && spec.ScreenshotMaxDim != nil {
+		env = append(env, corev1.EnvVar{
+			Name:  "SCREENSHOT_MAX_DIM",
+			Value: strconv.FormatInt(int64(*spec.ScreenshotMaxDim), 10),
+		})
+	}
+
+	var resources corev1.ResourceRequirements
+	if spec != nil {
+		resources = spec.Resources
+	}
+
+	probe := &corev1.Probe{
+		ProbeHandler: corev1.ProbeHandler{
+			HTTPGet: &corev1.HTTPGetAction{
+				Path: healthLivePath,
+				Port: intstr.FromString(runtimeHTTPPortName),
+			},
+		},
+		PeriodSeconds:    10,
+		TimeoutSeconds:   2,
+		FailureThreshold: 3,
+	}
+
+	return &appsv1.Deployment{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      name,
+			Namespace: runtimeResource.Namespace,
+			Labels:    labels,
+		},
+		Spec: appsv1.DeploymentSpec{
+			Replicas: ptr.To(int32(1)),
+			Selector: &metav1.LabelSelector{MatchLabels: selector},
+			Template: corev1.PodTemplateSpec{
+				ObjectMeta: metav1.ObjectMeta{Labels: selector},
+				Spec: corev1.PodSpec{
+					AutomountServiceAccountToken: ptr.To(false),
+					SecurityContext: &corev1.PodSecurityContext{
+						RunAsNonRoot: ptr.To(true),
+						RunAsUser:    ptr.To(runtimeUserID),
+						RunAsGroup:   ptr.To(runtimeGroupID),
+						FSGroup:      ptr.To(runtimeGroupID),
+						SeccompProfile: &corev1.SeccompProfile{
+							Type: corev1.SeccompProfileTypeRuntimeDefault,
+						},
+					},
+					Containers: []corev1.Container{
+						{
+							Name:            mcpSandboxContainerName,
+							Image:           image,
+							ImagePullPolicy: pullPolicy,
+							SecurityContext: &corev1.SecurityContext{
+								AllowPrivilegeEscalation: ptr.To(false),
+								Capabilities: &corev1.Capabilities{
+									Drop: []corev1.Capability{"ALL"},
+								},
+							},
+							Ports: []corev1.ContainerPort{
+								{
+									Name:          runtimeHTTPPortName,
+									ContainerPort: mcpSandboxHTTPPort,
+									Protocol:      corev1.ProtocolTCP,
+								},
+							},
+							Env:            env,
+							LivenessProbe:  probe,
+							ReadinessProbe: probe,
+							Resources:      resources,
+							VolumeMounts: []corev1.VolumeMount{
+								{Name: "workspace", MountPath: mcpSandboxWorkspaceMount},
+							},
+						},
+					},
+					Volumes: []corev1.Volume{
+						{
+							Name:         "workspace",
+							VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}},
+						},
+					},
+				},
+			},
+		},
+	}
+}
+
+func buildMCPSandboxService(runtimeResource *runtimev1alpha1.TrussiumRuntime) *corev1.Service {
+	port := desiredMCPSandboxPort(runtimeResource.Spec.MCPSandbox)
+	return &corev1.Service{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      mcpSandboxName(runtimeResource),
+			Namespace: runtimeResource.Namespace,
+			Labels:    mcpSandboxLabels(runtimeResource),
+		},
+		Spec: corev1.ServiceSpec{
+			Type:     corev1.ServiceTypeClusterIP,
+			Selector: mcpSandboxSelectorLabels(runtimeResource),
+			Ports: []corev1.ServicePort{
+				{
+					Name:       runtimeHTTPPortName,
+					Port:       port,
+					TargetPort: intstr.FromString(runtimeHTTPPortName),
+					Protocol:   corev1.ProtocolTCP,
+				},
+			},
+		},
+	}
+}
+
+func buildMCPSandboxNetworkPolicy(runtimeResource *runtimev1alpha1.TrussiumRuntime) *networkingv1.NetworkPolicy {
+	tcp := corev1.ProtocolTCP
+	udp := corev1.ProtocolUDP
+	sandboxPort := intstr.FromInt32(mcpSandboxHTTPPort)
+	httpPort := intstr.FromInt32(80)
+	httpsPort := intstr.FromInt32(443)
+	dnsPort := intstr.FromInt32(53)
+
+	return &networkingv1.NetworkPolicy{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      mcpSandboxName(runtimeResource),
+			Namespace: runtimeResource.Namespace,
+			Labels:    mcpSandboxLabels(runtimeResource),
+		},
+		Spec: networkingv1.NetworkPolicySpec{
+			PodSelector: metav1.LabelSelector{
+				MatchLabels: mcpSandboxSelectorLabels(runtimeResource),
+			},
+			PolicyTypes: []networkingv1.PolicyType{
+				networkingv1.PolicyTypeIngress,
+				networkingv1.PolicyTypeEgress,
+			},
+			Ingress: []networkingv1.NetworkPolicyIngressRule{
+				{
+					From: []networkingv1.NetworkPolicyPeer{
+						{
+							PodSelector: &metav1.LabelSelector{
+								MatchLabels: runtimeSelectorLabels(runtimeResource),
+							},
+						},
+					},
+					Ports: []networkingv1.NetworkPolicyPort{
+						{Protocol: &tcp, Port: &sandboxPort},
+					},
+				},
+			},
+			Egress: []networkingv1.NetworkPolicyEgressRule{
+				{
+					To: []networkingv1.NetworkPolicyPeer{
+						{
+							IPBlock: &networkingv1.IPBlock{
+								CIDR: "0.0.0.0/0",
+								Except: []string{
+									"169.254.169.254/32",
+									"10.0.0.0/8",
+									"172.16.0.0/12",
+									"192.168.0.0/16",
+								},
+							},
+						},
+					},
+					Ports: []networkingv1.NetworkPolicyPort{
+						{Protocol: &tcp, Port: &httpPort},
+						{Protocol: &tcp, Port: &httpsPort},
+					},
+				},
+				{
+					Ports: []networkingv1.NetworkPolicyPort{
+						{Protocol: &udp, Port: &dnsPort},
+						{Protocol: &tcp, Port: &dnsPort},
+					},
+				},
+			},
+		},
+	}
+}

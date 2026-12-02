@@ -26,6 +26,7 @@ import (
 	autoscalingv2 "k8s.io/api/autoscaling/v2"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/tools/events"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -297,6 +298,10 @@ func (r *TrussiumRuntimeReconciler) reconcileCoreResources(
 
 	if err := r.reconcileHorizontalPodAutoscaler(ctx, runtimeResource); err != nil {
 		return fmt.Errorf("reconcile HorizontalPodAutoscaler %s/%s: %w", runtimeResource.Namespace, runtimeResource.Name, err)
+	}
+
+	if err := r.reconcileMCPSandbox(ctx, runtimeResource); err != nil {
+		return fmt.Errorf("reconcile MCPSandbox %s/%s: %w", runtimeResource.Namespace, runtimeResource.Name, err)
 	}
 
 	return nil
@@ -640,5 +645,58 @@ func (r *TrussiumRuntimeReconciler) reconcilePodDisruptionBudget(
 		},
 	)
 
+	return err
+}
+
+func (r *TrussiumRuntimeReconciler) reconcileMCPSandbox(
+	ctx context.Context,
+	runtimeResource *runtimev1alpha1.TrussiumRuntime,
+) error {
+	name := mcpSandboxName(runtimeResource)
+	ns := runtimeResource.Namespace
+
+	if runtimeResource.Spec.MCPSandbox == nil || !runtimeResource.Spec.MCPSandbox.Enabled {
+		if err := client.IgnoreNotFound(r.Delete(ctx, &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns}})); err != nil {
+			return err
+		}
+		if err := client.IgnoreNotFound(r.Delete(ctx, &corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns}})); err != nil {
+			return err
+		}
+		return client.IgnoreNotFound(r.Delete(ctx, &networkingv1.NetworkPolicy{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns}}))
+	}
+
+	desiredDep := buildMCPSandboxDeployment(runtimeResource)
+	currentDep := &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: desiredDep.Name, Namespace: desiredDep.Namespace}}
+	if _, err := controllerutil.CreateOrUpdate(ctx, r.Client, currentDep, func() error {
+		currentDep.Labels = desiredDep.Labels
+		currentDep.Spec = desiredDep.Spec
+		return controllerutil.SetControllerReference(runtimeResource, currentDep, r.Scheme)
+	}); err != nil {
+		return err
+	}
+
+	desiredSvc := buildMCPSandboxService(runtimeResource)
+	currentSvc := &corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: desiredSvc.Name, Namespace: desiredSvc.Namespace}}
+	if _, err := controllerutil.CreateOrUpdate(ctx, r.Client, currentSvc, func() error {
+		currentSvc.Labels = desiredSvc.Labels
+		currentSvc.Spec.Type = desiredSvc.Spec.Type
+		currentSvc.Spec.Selector = desiredSvc.Spec.Selector
+		currentSvc.Spec.Ports = desiredSvc.Spec.Ports
+		return controllerutil.SetControllerReference(runtimeResource, currentSvc, r.Scheme)
+	}); err != nil {
+		return err
+	}
+
+	if !mcpSandboxNetworkPolicyEnabled(runtimeResource.Spec.MCPSandbox) {
+		return client.IgnoreNotFound(r.Delete(ctx, &networkingv1.NetworkPolicy{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns}}))
+	}
+
+	desiredNP := buildMCPSandboxNetworkPolicy(runtimeResource)
+	currentNP := &networkingv1.NetworkPolicy{ObjectMeta: metav1.ObjectMeta{Name: desiredNP.Name, Namespace: desiredNP.Namespace}}
+	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, currentNP, func() error {
+		currentNP.Labels = desiredNP.Labels
+		currentNP.Spec = desiredNP.Spec
+		return controllerutil.SetControllerReference(runtimeResource, currentNP, r.Scheme)
+	})
 	return err
 }

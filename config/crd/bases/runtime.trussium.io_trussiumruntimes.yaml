@@ -165,6 +165,164 @@ spec:
                 x-kubernetes-list-map-keys:
                 - name
                 x-kubernetes-list-type: map
+              mcpSandbox:
+                description: MCPSandbox configures an optional containerized trussium-mcp-sandbox
+                  deployment.
+                properties:
+                  enabled:
+                    description: Enabled deploys trussium-mcp-sandbox alongside the
+                      Trussium runtime when true.
+                    type: boolean
+                  image:
+                    description: Image overrides the MCP sandbox container image (defaults
+                      to ghcr.io/trussiumhq/trussium-mcp-sandbox:v0.1.1).
+                    properties:
+                      digest:
+                        description: |-
+                          Digest is a SHA-256 OCI image digest.
+
+                          Exactly one of tag or digest must be supplied.
+                        pattern: ^sha256:[a-f0-9]{64}$
+                        type: string
+                      pullPolicy:
+                        default: IfNotPresent
+                        description: PullPolicy controls when Kubernetes pulls the
+                          runtime image.
+                        enum:
+                        - Always
+                        - IfNotPresent
+                        - Never
+                        type: string
+                      repository:
+                        description: |-
+                          Repository is the container image repository without a tag or digest.
+
+                          Example: ghcr.io/trussiumhq/trussium
+                        maxLength: 255
+                        minLength: 1
+                        pattern: ^[A-Za-z0-9][A-Za-z0-9._:/-]*$
+                        type: string
+                      tag:
+                        description: |-
+                          Tag is an immutable or versioned image tag.
+
+                          Exactly one of tag or digest must be supplied.
+                        maxLength: 128
+                        minLength: 1
+                        pattern: ^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$
+                        type: string
+                    required:
+                    - repository
+                    type: object
+                    x-kubernetes-validations:
+                    - message: exactly one of tag or digest must be specified
+                      rule: has(self.tag) != has(self.digest)
+                  networkPolicy:
+                    description: NetworkPolicy configures optional NetworkPolicy isolation
+                      for MCP sandbox Pods.
+                    properties:
+                      enabled:
+                        default: true
+                        description: Enabled creates a NetworkPolicy isolating the
+                          MCP sandbox when true (default true).
+                        type: boolean
+                    type: object
+                  port:
+                    default: 8080
+                    description: Port configures the ClusterIP Service port exposed
+                      for the MCP sandbox (default 8080).
+                    format: int32
+                    maximum: 65535
+                    minimum: 1
+                    type: integer
+                  resources:
+                    description: Resources defines compute resource requirements for
+                      the MCP sandbox container.
+                    properties:
+                      claims:
+                        description: |-
+                          Claims lists the names of resources, defined in spec.resourceClaims,
+                          that are used by this container.
+
+                          This field depends on the
+                          DynamicResourceAllocation feature gate.
+
+                          This field is immutable. It can only be set for containers.
+                        items:
+                          description: ResourceClaim references one entry in PodSpec.ResourceClaims.
+                          properties:
+                            name:
+                              description: |-
+                                Name must match the name of one entry in pod.spec.resourceClaims of
+                                the Pod where this field is used. It makes that resource available
+                                inside a container.
+                              type: string
+                            request:
+                              description: |-
+                                Request is the name chosen for a request in the referenced claim.
+                                If empty, everything from the claim is made available, otherwise
+                                only the result of this request.
+                              type: string
+                          required:
+                          - name
+                          type: object
+                        type: array
+                        x-kubernetes-list-map-keys:
+                        - name
+                        x-kubernetes-list-type: map
+                      limits:
+                        additionalProperties:
+                          anyOf:
+                          - type: integer
+                          - type: string
+                          pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                          x-kubernetes-int-or-string: true
+                        description: |-
+                          Limits describes the maximum amount of compute resources allowed.
+                          More info: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
+                        type: object
+                      requests:
+                        additionalProperties:
+                          anyOf:
+                          - type: integer
+                          - type: string
+                          pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                          x-kubernetes-int-or-string: true
+                        description: |-
+                          Requests describes the minimum amount of compute resources required.
+                          If Requests is omitted for a container, it defaults to Limits if that is explicitly specified,
+                          otherwise to an implementation-defined value. Requests cannot exceed Limits.
+                          More info: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
+                        type: object
+                    type: object
+                  screenshotMaxDim:
+                    description: ScreenshotMaxDim sets SCREENSHOT_MAX_DIM for downscaling
+                      high-DPI PNG screenshots.
+                    format: int32
+                    maximum: 8192
+                    minimum: 64
+                    type: integer
+                  secretRef:
+                    description: SecretRef references the Secret key providing MCP_SANDBOX_TOKEN.
+                    properties:
+                      key:
+                        description: Key is the key containing the credential value.
+                        maxLength: 253
+                        minLength: 1
+                        pattern: ^[A-Za-z0-9._-]+$
+                        type: string
+                      name:
+                        description: Name is the Secret name in the TrussiumRuntime
+                          namespace.
+                        maxLength: 253
+                        minLength: 1
+                        pattern: ^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$
+                        type: string
+                    required:
+                    - key
+                    - name
+                    type: object
+                type: object
               networkPolicy:
                 description: NetworkPolicy configures optional ingress isolation for
                   runtime Pods.
