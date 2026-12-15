@@ -30,10 +30,6 @@ on:
         description: Repository-relative path to a cluster-specific TrussiumRuntime manifest
         required: true
         type: string
-      expected_context:
-        description: Exact kubectl context name for the disposable hardware validation cluster
-        required: true
-        type: string
       device_resource_name:
         description: Optional device-plugin resource key (for example nvidia.com/gpu); leave empty for DRA-only profiles
         required: false
@@ -69,6 +65,8 @@ jobs:
         run: bash -n hack/verify-hardware-serving.sh
       - name: Test simulated verifier scenarios
         run: python3 test/hardware/test_verify_hardware_serving.py
+      - name: Test protected cluster identity guard
+        run: python3 test/hardware/test_verify_hardware_cluster_identity.py
 
   hardware-validation:
     name: Validate ${{ inputs.accelerator }} serving
@@ -79,7 +77,8 @@ jobs:
       contents: read
       packages: write
     env:
-      EXPECTED_CONTEXT: ${{ inputs.expected_context }}
+      EXPECTED_CONTEXT: ${{ vars.EXPECTED_KUBE_CONTEXT }}
+      EXPECTED_KUBE_API_SERVER: ${{ vars.EXPECTED_KUBE_API_SERVER }}
       NAMESPACE: ${{ inputs.namespace }}
       RUNTIME_NAME: ${{ inputs.runtime_name }}
       PROFILE_NAME: ${{ inputs.profile_name }}
@@ -101,9 +100,12 @@ jobs:
           set -euo pipefail
           [[ "$MANIFEST" == test/hardware/manifests/* ]] || { echo "manifest must be under test/hardware/manifests/" >&2; exit 2; }
           [[ "$MANIFEST" != *..* && -f "$MANIFEST" ]] || { echo "manifest path is invalid or missing" >&2; exit 2; }
-          [[ "$EXPECTED_CONTEXT" == trussium-hw-* ]] || { echo "context alias must start with trussium-hw-" >&2; exit 2; }
+          [[ -n "$EXPECTED_CONTEXT" ]] || { echo "configure EXPECTED_KUBE_CONTEXT in the protected GitHub environment" >&2; exit 2; }
+          [[ "$EXPECTED_CONTEXT" == trussium-hw-* ]] || { echo "protected context alias must start with trussium-hw-" >&2; exit 2; }
+          [[ -n "$EXPECTED_KUBE_API_SERVER" ]] || { echo "configure EXPECTED_KUBE_API_SERVER in the protected GitHub environment" >&2; exit 2; }
           command -v jq >/dev/null
           bash -n hack/verify-hardware-serving.sh
+          bash -n hack/verify-hardware-cluster-identity.sh
           [[ -n "${KUBECONFIG_B64:-}" ]] || { echo "configure KUBECONFIG_B64 in the protected GitHub environment" >&2; exit 2; }
         env:
           KUBECONFIG_B64: ${{ secrets.KUBECONFIG_B64 }}
@@ -137,10 +139,9 @@ jobs:
           install -d -m 700 "$RUNNER_TEMP/kube"
           printf '%s' "$KUBECONFIG_B64" | base64 --decode > "$RUNNER_TEMP/kube/config"
           chmod 600 "$RUNNER_TEMP/kube/config"
+          export KUBECONFIG="$RUNNER_TEMP/kube/config"
           echo "KUBECONFIG=$RUNNER_TEMP/kube/config" >> "$GITHUB_ENV"
-          actual="$(kubectl config current-context)"
-          [[ "$actual" == trussium-hw-* ]] || { echo "Refusing non-validation context '$actual'" >&2; exit 2; }
-          [[ "$actual" == "$EXPECTED_CONTEXT" ]] || { echo "Refusing context '$actual'; expected '$EXPECTED_CONTEXT'" >&2; exit 2; }
+          hack/verify-hardware-cluster-identity.sh
           kubectl get nodes -o wide
 
       - name: Build and publish candidate operator image
@@ -172,6 +173,10 @@ jobs:
         if: always() && env.KUBECONFIG != ''
         run: |
           set +e
+          if ! hack/verify-hardware-cluster-identity.sh; then
+            echo "Skipping diagnostics: cluster identity does not match the protected environment." >&2
+            exit 0
+          fi
           kubectl get trussiumruntime "$RUNTIME_NAME" -n "$NAMESPACE" -o yaml
           kubectl get pods -n "$NAMESPACE" -o wide
           kubectl get events -n "$NAMESPACE" --sort-by=.lastTimestamp
@@ -184,9 +189,8 @@ jobs:
           OPERATOR_INSTALL_MARKER: ${{ runner.temp }}/hardware-validation-operator-installed
         run: |
           set +e
-          actual="$(kubectl config current-context 2>/dev/null)"
-          if [[ "$actual" != "$EXPECTED_CONTEXT" || "$actual" != trussium-hw-* ]]; then
-            echo "Skipping cleanup: current context '$actual' is not the expected disposable validation cluster." >&2
+          if ! hack/verify-hardware-cluster-identity.sh; then
+            echo "Skipping cleanup: cluster identity does not match the protected environment." >&2
             exit 0
           fi
           if [[ -f "$NAMESPACE_CREATED_MARKER" ]]; then
