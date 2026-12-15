@@ -259,6 +259,134 @@ type SchedulingSpec struct {
 	Affinity *corev1.Affinity `json:"affinity,omitempty"`
 }
 
+// ServingMode selects how a managed model-serving profile is chosen.
+type ServingMode string
+
+const (
+	// ServingModeCPU pins serving to a CPU profile.
+	ServingModeCPU ServingMode = "cpu"
+	// ServingModeAccelerator pins serving to the named accelerator profile.
+	ServingModeAccelerator ServingMode = "accelerator"
+	// ServingModeAuto selects an accelerator profile and can use CPU fallback.
+	ServingModeAuto ServingMode = "auto"
+)
+
+// ServingProfileKind identifies a profile's intended compute class.
+type ServingProfileKind string
+
+const (
+	ServingProfileCPU ServingProfileKind = "cpu"
+	ServingProfileGPU ServingProfileKind = "gpu"
+	ServingProfileTPU ServingProfileKind = "tpu"
+)
+
+// ModelServingProfileSpec describes one independently scheduled model-server
+// workload. It exposes backend-specific container configuration and the
+// Kubernetes placement and device allocation fields used by that profile.
+type ModelServingProfileSpec struct {
+	// Name is a stable identifier used in resource names and status.
+	// +kubebuilder:validation:Required
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=40
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
+	Name string `json:"name"`
+
+	// Kind classifies this profile for selection and fallback policy.
+	// +kubebuilder:validation:Required
+	// +kubebuilder:validation:Enum=cpu;gpu;tpu
+	Kind ServingProfileKind `json:"kind"`
+
+	// Port is the HTTP port exposed by the profile's serving container.
+	// All profiles for one model must use the same port.
+	// +optional
+	// +kubebuilder:default=8000
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=65535
+	Port int32 `json:"port,omitempty"`
+
+	// Container defines the model-server container. Configure a readiness probe
+	// that becomes successful only after the model is loaded; Deployment
+	// readiness is the routing readiness signal.
+	// +kubebuilder:validation:Required
+	Container corev1.Container `json:"container"`
+
+	// NodeSelector constrains this profile to matching nodes.
+	// +optional
+	NodeSelector map[string]string `json:"nodeSelector,omitempty"`
+
+	// Tolerations allow this profile onto tainted accelerator nodes.
+	// +optional
+	Tolerations []corev1.Toleration `json:"tolerations,omitempty"`
+
+	// Affinity sets node or workload affinity for this profile.
+	// +optional
+	Affinity *corev1.Affinity `json:"affinity,omitempty"`
+
+	// TopologySpreadConstraints controls this profile's placement across
+	// topology domains.
+	// +optional
+	TopologySpreadConstraints []corev1.TopologySpreadConstraint `json:"topologySpreadConstraints,omitempty"`
+
+	// RuntimeClassName selects a runtime class when required by the backend.
+	// +optional
+	RuntimeClassName string `json:"runtimeClassName,omitempty"`
+
+	// ResourceClaims references DRA claims for this profile.
+	// +optional
+	ResourceClaims []corev1.PodResourceClaim `json:"resourceClaims,omitempty"`
+
+	// Volumes configures model/cache storage for this profile.
+	// +optional
+	Volumes []corev1.Volume `json:"volumes,omitempty"`
+
+	// ImagePullSecrets references image pull credentials in the runtime namespace.
+	// +optional
+	ImagePullSecrets []corev1.LocalObjectReference `json:"imagePullSecrets,omitempty"`
+
+	// PodLabels are additional labels on this profile's Pod. Operator identity
+	// labels cannot be overridden.
+	// +optional
+	PodLabels map[string]string `json:"podLabels,omitempty"`
+
+	// PodAnnotations are additional annotations on this profile's Pod.
+	// +optional
+	PodAnnotations map[string]string `json:"podAnnotations,omitempty"`
+}
+
+// ModelServingSpec configures independently scheduled, backend-specific
+// serving workloads behind one stable Service endpoint.
+// +kubebuilder:validation:XValidation:rule="!self.fallbackEnabled || self.profiles.exists(p, p.kind == 'cpu')",message="fallbackEnabled requires a CPU profile"
+// +kubebuilder:validation:XValidation:rule="self.mode != 'cpu' || self.profiles.exists(p, p.kind == 'cpu')",message="mode cpu requires a CPU profile"
+// +kubebuilder:validation:XValidation:rule="self.mode != 'accelerator' || self.profiles.exists(p, p.name == self.profile && p.kind != 'cpu')",message="mode accelerator requires profile to name a GPU or TPU profile"
+// +kubebuilder:validation:XValidation:rule="self.profiles.all(p, self.profiles.filter(q, q.name == p.name).size() == 1)",message="profile names must be unique"
+// +kubebuilder:validation:XValidation:rule="self.profiles.all(p, size(p.container.image) > 0)",message="each serving profile requires a container image"
+type ModelServingSpec struct {
+	// Mode selects CPU-only, a pinned accelerator profile, or automatic choice.
+	// +kubebuilder:validation:Required
+	// +kubebuilder:default=cpu
+	// +kubebuilder:validation:Enum=cpu;accelerator;auto
+	Mode ServingMode `json:"mode"`
+
+	// Profile names the accelerator profile used when mode is accelerator.
+	// +optional
+	// +kubebuilder:validation:MaxLength=40
+	Profile string `json:"profile,omitempty"`
+
+	// FallbackEnabled allows the operator to route to a separately scheduled
+	// CPU workload when the selected accelerator profile is not ready.
+	// CPU fallback is opt-in because model size/performance may make it invalid.
+	// +optional
+	FallbackEnabled bool `json:"fallbackEnabled,omitempty"`
+
+	// Profiles are backend-specific Pod templates ordered by preference for
+	// auto mode. A CPU profile is required when fallback is enabled.
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=8
+	// +listType=map
+	// +listMapKey=name
+	Profiles []ModelServingProfileSpec `json:"profiles"`
+}
+
 // MCPSandboxNetworkPolicySpec configures ingress/egress isolation for the MCP sandbox.
 type MCPSandboxNetworkPolicySpec struct {
 	// Enabled creates a NetworkPolicy isolating the MCP sandbox when true (default true).
@@ -329,6 +457,12 @@ type TrussiumRuntimeSpec struct {
 	// +kubebuilder:validation:Required
 	Provider ProviderSpec `json:"provider"`
 
+	// ModelServing optionally manages independent model-server profile
+	// workloads and routes the provider endpoint through their stable Service.
+	// Omit it to preserve the existing externally operated provider behavior.
+	// +optional
+	ModelServing *ModelServingSpec `json:"modelServing,omitempty"`
+
 	// Runtime contains optional runtime configuration overrides.
 	// +optional
 	Runtime *RuntimeSettingsSpec `json:"runtime,omitempty"`
@@ -397,11 +531,55 @@ type TrussiumRuntimeStatus struct {
 	// +optional
 	Endpoint string `json:"endpoint,omitempty"`
 
+	// ModelServing reports the profile selected for provider traffic and the
+	// observed scheduling/readiness state for each configured serving workload.
+	// +optional
+	ModelServing *ModelServingStatus `json:"modelServing,omitempty"`
+
 	// Conditions represent the latest available observations of the runtime.
 	// +optional
 	// +listType=map
 	// +listMapKey=type
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
+}
+
+// ModelServingStatus reports profile readiness and fallback selection.
+type ModelServingStatus struct {
+	// Endpoint is the stable Service URL configured for the Runtime provider.
+	// +optional
+	Endpoint string `json:"endpoint,omitempty"`
+
+	// ActiveProfile is the ready profile currently selected by the stable Service.
+	// +optional
+	ActiveProfile string `json:"activeProfile,omitempty"`
+
+	// FallbackReason explains why CPU fallback is active, when applicable.
+	// +optional
+	FallbackReason string `json:"fallbackReason,omitempty"`
+
+	// Profiles contains scheduling and readiness observations for configured profiles.
+	// +optional
+	// +listType=map
+	// +listMapKey=name
+	Profiles []ModelServingProfileStatus `json:"profiles,omitempty"`
+}
+
+// ModelServingProfileStatus describes the observed state of one model-server profile.
+type ModelServingProfileStatus struct {
+	// Name identifies the configured profile.
+	Name string `json:"name"`
+	// Kind identifies the intended compute class.
+	Kind ServingProfileKind `json:"kind"`
+	// Scheduled is true when Kubernetes has assigned a profile Pod to a node.
+	Scheduled bool `json:"scheduled"`
+	// Ready is true when the profile Deployment has ready replicas.
+	Ready bool `json:"ready"`
+	// Reason is a stable reason code such as Unschedulable or ModelNotReady.
+	// +optional
+	Reason string `json:"reason,omitempty"`
+	// Message contains a concise scheduling or readiness explanation.
+	// +optional
+	Message string `json:"message,omitempty"`
 }
 
 // +kubebuilder:object:root=true

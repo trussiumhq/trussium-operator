@@ -95,6 +95,11 @@ Example:
 See [docs/CUSTOM_RESOURCE.md](docs/CUSTOM_RESOURCE.md) for the complete API
 contract.
 
+Optional CPU/GPU/TPU model-server profiles, scheduling, readiness-based routing,
+and CPU fallback are described in
+[docs/ACCELERATOR_SERVING.md](docs/ACCELERATOR_SERVING.md). A full example is in
+[`config/samples/runtime_v1alpha1_trussiumruntime_model_serving.yaml`](config/samples/runtime_v1alpha1_trussiumruntime_model_serving.yaml).
+
 ## Core Reconciliation
 
 For every `TrussiumRuntime`, the operator manages:

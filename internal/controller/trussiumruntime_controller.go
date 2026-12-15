@@ -52,6 +52,7 @@ type TrussiumRuntimeReconciler struct {
 // +kubebuilder:rbac:groups=runtime.trussium.io,resources=trussiumruntimes,verbs=get;list;watch
 // +kubebuilder:rbac:groups=runtime.trussium.io,resources=trussiumruntimes/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups="",resources=configmaps;serviceaccounts;services,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups="",resources=pods,verbs=get;list;watch
 // +kubebuilder:rbac:groups="",resources=secrets,verbs=get;list;watch
 // +kubebuilder:rbac:groups=apps,resources=deployments,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=events.k8s.io,resources=events,verbs=create;patch
@@ -113,6 +114,24 @@ func (r *TrussiumRuntimeReconciler) Reconcile(
 		)
 	}
 
+	if err := validateModelServingProfiles(runtimeResource.Spec.ModelServing); err != nil {
+		return r.reconcileInvalidConfiguration(
+			ctx,
+			&runtimeResource,
+			previousStatus,
+			referenceValidationResult{
+				Valid:   false,
+				Reason:  "ModelServingProfileInvalid",
+				Message: err.Error(),
+			},
+		)
+	}
+
+	servingObservation, err := r.reconcileModelServingResources(ctx, &runtimeResource)
+	if err != nil {
+		return r.handleReconciliationFailure(ctx, &runtimeResource, previousStatus, err)
+	}
+
 	if err := r.reconcileCoreResources(
 		ctx,
 		&runtimeResource,
@@ -142,6 +161,12 @@ func (r *TrussiumRuntimeReconciler) Reconcile(
 		&runtimeResource,
 		observation,
 		validation,
+	)
+	desiredStatus.ModelServing = servingObservation.status
+	applyModelServingReadyCondition(
+		&desiredStatus,
+		runtimeResource.Generation,
+		servingObservation.status,
 	)
 
 	statusUpdated, err := r.updateRuntimeStatus(
@@ -534,6 +559,24 @@ func (r *TrussiumRuntimeReconciler) mapSecretToRuntimes(
 	return requests
 }
 
+func (r *TrussiumRuntimeReconciler) mapServingPodToRuntime(
+	_ context.Context,
+	object client.Object,
+) []reconcile.Request {
+	labels := object.GetLabels()
+	if labels[modelServingComponentLabel] != "server" {
+		return nil
+	}
+	runtimeName := labels[labelAppInstance]
+	if runtimeName == "" {
+		return nil
+	}
+	return []reconcile.Request{{NamespacedName: client.ObjectKey{
+		Namespace: object.GetNamespace(),
+		Name:      runtimeName,
+	}}}
+}
+
 // SetupWithManager configures watches for TrussiumRuntime, owned Kubernetes
 // resources, and referenced Secrets.
 func (r *TrussiumRuntimeReconciler) SetupWithManager(
@@ -553,6 +596,13 @@ func (r *TrussiumRuntimeReconciler) SetupWithManager(
 		Owns(&policyv1.PodDisruptionBudget{}).
 		Owns(&networkingv1.NetworkPolicy{}).
 		Owns(&autoscalingv2.HorizontalPodAutoscaler{}).
+		Watches(
+			&corev1.Pod{},
+			handler.EnqueueRequestsFromMapFunc(r.mapServingPodToRuntime),
+			builder.WithPredicates(predicate.NewPredicateFuncs(func(object client.Object) bool {
+				return object.GetLabels()[modelServingComponentLabel] == "server"
+			})),
+		).
 		Watches(
 			&corev1.Secret{},
 			handler.EnqueueRequestsFromMapFunc(
