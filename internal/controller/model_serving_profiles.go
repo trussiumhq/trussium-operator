@@ -41,6 +41,7 @@ const (
 	modelServingComponentLabel = "model-serving"
 	modelServingProfileLabel   = "runtime.trussium.io/serving-profile"
 	modelServingPortName       = "http"
+	modelServingServerValue    = "server"
 	defaultModelServingPort    = int32(8000)
 )
 
@@ -300,7 +301,7 @@ func (r *TrussiumRuntimeReconciler) deleteRemovedModelServingProfiles(
 	deployments := &appsv1.DeploymentList{}
 	if err := r.List(ctx, deployments,
 		client.InNamespace(runtimeResource.Namespace),
-		client.MatchingLabels{labelAppInstance: runtimeResource.Name, modelServingComponentLabel: "server"},
+		client.MatchingLabels{labelAppInstance: runtimeResource.Name, modelServingComponentLabel: modelServingServerValue},
 	); err != nil {
 		return fmt.Errorf("list model-serving Deployments: %w", err)
 	}
@@ -364,7 +365,7 @@ func modelServingProfileSelector(
 	return map[string]string{
 		labelAppName:               runtimeContainerName,
 		labelAppInstance:           runtimeResource.Name,
-		modelServingComponentLabel: "server",
+		modelServingComponentLabel: modelServingServerValue,
 		modelServingProfileLabel:   profileName,
 	}
 }
@@ -428,7 +429,7 @@ func buildModelServingDeployment(
 			Labels: map[string]string{
 				labelAppName:               runtimeContainerName,
 				labelAppInstance:           runtimeResource.Name,
-				modelServingComponentLabel: "server",
+				modelServingComponentLabel: modelServingServerValue,
 				modelServingProfileLabel:   profile.Name,
 			},
 		},
@@ -474,7 +475,7 @@ func buildModelServingService(
 	runtimeResource *runtimev1alpha1.TrussiumRuntime,
 	activeProfile string,
 ) *corev1.Service {
-	var port int32 = defaultModelServingPort
+	port := defaultModelServingPort
 	if runtimeResource.Spec.ModelServing != nil {
 		for _, profile := range runtimeResource.Spec.ModelServing.Profiles {
 			if activeProfile == "" || profile.Name == activeProfile {
@@ -491,7 +492,7 @@ func buildModelServingService(
 			Labels: map[string]string{
 				labelAppName:               runtimeContainerName,
 				labelAppInstance:           runtimeResource.Name,
-				modelServingComponentLabel: "server",
+				modelServingComponentLabel: modelServingServerValue,
 			},
 		},
 		Spec: corev1.ServiceSpec{
@@ -517,12 +518,8 @@ func modelServingProfilePort(profile runtimev1alpha1.ModelServingProfileSpec) in
 
 func mergeServingLabels(existing, identity map[string]string) map[string]string {
 	result := make(map[string]string, len(existing)+len(identity))
-	for key, value := range existing {
-		result[key] = value
-	}
-	for key, value := range identity {
-		result[key] = value
-	}
+	maps.Copy(result, existing)
+	maps.Copy(result, identity)
 
 	return result
 }
@@ -554,32 +551,41 @@ func validateModelServingProfiles(spec *runtimev1alpha1.ModelServingSpec) error 
 		} else if port != commonPort {
 			return fmt.Errorf("modelServing profile %q uses port %d; all profiles must use port %d", profile.Name, port, commonPort)
 		}
-		if profile.Container.Name == "" && profile.Container.Image == "" {
-			return fmt.Errorf("modelServing profile %q requires a serving container", profile.Name)
+		if err := validateModelServingProfile(profile); err != nil {
+			return err
 		}
-		if profile.Container.Image == "" {
-			return fmt.Errorf("modelServing profile %q requires a serving container image", profile.Name)
-		}
-		if profile.Container.ReadinessProbe == nil {
-			return fmt.Errorf("modelServing profile %q requires a readinessProbe that reflects model readiness", profile.Name)
-		}
-
-		switch profile.Kind {
-		case runtimev1alpha1.ServingProfileCPU:
-			hasCPU = true
-			if profileRequestsDevice(profile) {
-				return fmt.Errorf("CPU profile %q must not request an accelerator resource or ResourceClaim", profile.Name)
-			}
-		case runtimev1alpha1.ServingProfileGPU, runtimev1alpha1.ServingProfileTPU:
-			hasAccelerator = true
-			if !profileRequestsDevice(profile) {
-				return fmt.Errorf("%s profile %q must request a device-plugin resource or DRA ResourceClaim", profile.Kind, profile.Name)
-			}
-		default:
-			return fmt.Errorf("modelServing profile %q has unsupported kind %q", profile.Name, profile.Kind)
-		}
+		hasCPU = hasCPU || profile.Kind == runtimev1alpha1.ServingProfileCPU
+		hasAccelerator = hasAccelerator || profile.Kind == runtimev1alpha1.ServingProfileGPU || profile.Kind == runtimev1alpha1.ServingProfileTPU
 	}
+	return validateModelServingMode(spec, seen, hasCPU, hasAccelerator)
+}
 
+func validateModelServingProfile(profile runtimev1alpha1.ModelServingProfileSpec) error {
+	if profile.Container.Name == "" && profile.Container.Image == "" {
+		return fmt.Errorf("modelServing profile %q requires a serving container", profile.Name)
+	}
+	if profile.Container.Image == "" {
+		return fmt.Errorf("modelServing profile %q requires a serving container image", profile.Name)
+	}
+	if profile.Container.ReadinessProbe == nil {
+		return fmt.Errorf("modelServing profile %q requires a readinessProbe that reflects model readiness", profile.Name)
+	}
+	switch profile.Kind {
+	case runtimev1alpha1.ServingProfileCPU:
+		if profileRequestsDevice(profile) {
+			return fmt.Errorf("CPU profile %q must not request an accelerator resource or ResourceClaim", profile.Name)
+		}
+	case runtimev1alpha1.ServingProfileGPU, runtimev1alpha1.ServingProfileTPU:
+		if !profileRequestsDevice(profile) {
+			return fmt.Errorf("%s profile %q must request a device-plugin resource or DRA ResourceClaim", profile.Kind, profile.Name)
+		}
+	default:
+		return fmt.Errorf("modelServing profile %q has unsupported kind %q", profile.Name, profile.Kind)
+	}
+	return nil
+}
+
+func validateModelServingMode(spec *runtimev1alpha1.ModelServingSpec, seen map[string]struct{}, hasCPU, hasAccelerator bool) error {
 	if spec.FallbackEnabled && !hasCPU {
 		return fmt.Errorf("modelServing fallback requires a CPU profile")
 	}
@@ -595,10 +601,8 @@ func validateModelServingProfiles(spec *runtimev1alpha1.ModelServingSpec) error 
 		if !ok || spec.Profile == "" {
 			return fmt.Errorf("modelServing mode accelerator requires profile to name a configured GPU or TPU profile")
 		}
-		for _, profile := range spec.Profiles {
-			if profile.Name == spec.Profile && profile.Kind == runtimev1alpha1.ServingProfileCPU {
-				return fmt.Errorf("modelServing profile %q must be a GPU or TPU profile when mode is accelerator", spec.Profile)
-			}
+		if profile, ok := servingProfileByName(spec.Profiles, spec.Profile); ok && profile.Kind == runtimev1alpha1.ServingProfileCPU {
+			return fmt.Errorf("modelServing profile %q must be a GPU or TPU profile when mode is accelerator", spec.Profile)
 		}
 	}
 	if mode == runtimev1alpha1.ServingModeAuto && !hasAccelerator {
@@ -609,6 +613,15 @@ func validateModelServingProfiles(spec *runtimev1alpha1.ModelServingSpec) error 
 	}
 
 	return nil
+}
+
+func servingProfileByName(profiles []runtimev1alpha1.ModelServingProfileSpec, name string) (runtimev1alpha1.ModelServingProfileSpec, bool) {
+	for _, profile := range profiles {
+		if profile.Name == name {
+			return profile, true
+		}
+	}
+	return runtimev1alpha1.ModelServingProfileSpec{}, false
 }
 
 func profileRequestsDevice(profile runtimev1alpha1.ModelServingProfileSpec) bool {

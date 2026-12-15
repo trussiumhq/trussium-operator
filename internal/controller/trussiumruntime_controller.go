@@ -564,7 +564,7 @@ func (r *TrussiumRuntimeReconciler) mapServingPodToRuntime(
 	object client.Object,
 ) []reconcile.Request {
 	labels := object.GetLabels()
-	if labels[modelServingComponentLabel] != "server" {
+	if labels[modelServingComponentLabel] != modelServingServerValue {
 		return nil
 	}
 	runtimeName := labels[labelAppInstance]
@@ -600,7 +600,7 @@ func (r *TrussiumRuntimeReconciler) SetupWithManager(
 			&corev1.Pod{},
 			handler.EnqueueRequestsFromMapFunc(r.mapServingPodToRuntime),
 			builder.WithPredicates(predicate.NewPredicateFuncs(func(object client.Object) bool {
-				return object.GetLabels()[modelServingComponentLabel] == "server"
+				return object.GetLabels()[modelServingComponentLabel] == modelServingServerValue
 			})),
 		).
 		Watches(
