@@ -87,6 +87,19 @@ if (( SECONDS >= deadline )); then
   active="$(jq -r '.status.modelServing.activeProfile // empty' <<<"$observed")"
   reason="$(jq -r '.status.modelServing.fallbackReason // empty' <<<"$observed")"
   active_kind="$(jq -r --arg name "$active" '.status.modelServing.profiles[]? | select(.name == $name) | .kind' <<<"$observed")"
+  failed_profile="$(jq -c --arg name "$PROFILE_NAME" '.status.modelServing.profiles[]? | select(.name == $name)' <<<"$observed")"
+  failed_profile="${failed_profile:-null}"
+  failed_reason="$(jq -r '.reason // "Unknown"' <<<"$failed_profile")"
+  failed_message="$(jq -r '.message // "No profile status was reported before the readiness deadline."' <<<"$failed_profile")"
+  echo "Accelerator profile '${PROFILE_NAME}' did not become active and ready: ${failed_reason}: ${failed_message}" >&2
+  {
+    echo "## Accelerator hardware validation: profile not ready"
+    echo
+    echo "- Requested profile: \`${PROFILE_NAME}\` (${profile_kind})"
+    echo "- Profile status: `${failed_reason}` — ${failed_message}"
+    echo "- Active profile at deadline: `${active:-none}`${active_kind:+ (${active_kind})}"
+    [[ -z "$reason" ]] || echo "- Fallback reason: ${reason}"
+  } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
   if [[ "$active_kind" == "cpu" ]]; then
     cpu_pods="$(kubectl get pods -n "$NAMESPACE" -l "app.kubernetes.io/instance=${RUNTIME_NAME},model-serving=server,runtime.trussium.io/serving-profile=${active}" -o json)"
     cpu_pod="$(jq -cer '[.items[] | select(.status.phase == "Running") | select(any(.status.conditions[]?; .type == "Ready" and .status == "True"))] | first' <<<"$cpu_pods" 2>/dev/null || true)"
@@ -107,13 +120,8 @@ if (( SECONDS >= deadline )); then
       fi
       [[ -z "$reason" ]] || echo "Fallback reason: $reason" >&2
       {
-        echo "## Accelerator hardware validation: fallback observed"
-        echo
-        echo "- Requested profile: \`${PROFILE_NAME}\` (${profile_kind})"
-        echo "- Active profile: \`${active}\` (CPU)"
-        echo "- Hardware allocation: **not verified**"
         echo "- CPU fallback Service inference: passed"
-        [[ -z "$reason" ]] || echo "- Fallback reason: ${reason}"
+        echo "- Hardware allocation: **not verified**"
       } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
     fi
   fi
@@ -149,10 +157,17 @@ jq -e --argjson desired "$(jq '.resourceClaims // []' <<<"$profile_json")" '(.sp
 [[ "$(jq -r '.spec.template.spec.runtimeClassName // ""' <<<"$deployment")" == "$(jq -r '.runtimeClassName // ""' <<<"$profile_json")" ]] || { echo "rendered RuntimeClass differs from profile" >&2; exit 1; }
 node_json="$(kubectl get node "$node_name" -o json)"
 jq -e --argjson selector "$(jq '.nodeSelector // {}' <<<"$profile_json")" '. as $node | all($selector | to_entries[]; $node.metadata.labels[.key] == .value)' <<<"$node_json" >/dev/null || { echo "scheduled node does not satisfy the configured nodeSelector" >&2; exit 1; }
+jq -n --argjson pod "$pod" --argjson node "$node_json" '{pod: $pod, node: $node}' \
+  | python3 hack/verify-hardware-node.py
 if [[ -n "${DEVICE_RESOURCE_NAME:-}" ]]; then
-  jq -e --arg resource "$DEVICE_RESOURCE_NAME" '(.container.resources.limits[$resource] // .container.resources.requests[$resource] // "0") | tonumber > 0' <<<"$profile_json" >/dev/null || {
-    # Quantity strings like "1" are expected for extended accelerator resources.
-    [[ "$(jq -r --arg resource "$DEVICE_RESOURCE_NAME" '.container.resources.limits[$resource] // .container.resources.requests[$resource] // "0"' <<<"$profile_json")" != "0" ]] || { echo "profile does not request device resource '${DEVICE_RESOURCE_NAME}'" >&2; exit 1; }
+  requested_device="$(jq -r --arg resource "$DEVICE_RESOURCE_NAME" '.container.resources.limits[$resource] // .container.resources.requests[$resource] // "0"' <<<"$profile_json")"
+  [[ "$requested_device" != "0" ]] || { echo "profile does not request device resource '${DEVICE_RESOURCE_NAME}'" >&2; exit 1; }
+  allocatable_device="$(jq -r --arg resource "$DEVICE_RESOURCE_NAME" '.status.allocatable[$resource] // "0"' <<<"$node_json")"
+  requested_count="$(awk -v value="$requested_device" 'BEGIN { if (value ~ /^[0-9]+$/) print value; else print 0 }')"
+  allocatable_count="$(awk -v value="$allocatable_device" 'BEGIN { if (value ~ /^[0-9]+$/) print value; else print 0 }')"
+  (( requested_count > 0 && allocatable_count >= requested_count )) || {
+    echo "scheduled node allocatable ${DEVICE_RESOURCE_NAME}=${allocatable_device} does not satisfy requested ${requested_device}" >&2
+    exit 1
   }
 fi
 

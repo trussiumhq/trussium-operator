@@ -138,11 +138,16 @@ observe token counts:
 GitHub Actions path for a dedicated GPU or TPU validation cluster. It builds
 the selected operator revision, installs its CRDs and controller, applies a
 cluster-specific `TrussiumRuntime`, and checks the profile's active/readiness
-status, scheduled node, rendered device resources, node selector, tolerations,
-topology constraints, device visibility, and a model inference smoke command.
-The profile container's readiness probe must still represent model-loaded
-readiness. For DRA profiles, a device-specific command in the serving container
-is required to prove the allocated device is visible to the process.
+status, scheduled node, rendered device resources, node selector, required node
+affinity, tolerations against the selected node's hard taints, and topology
+labels/constraints. For device-plugin profiles, it also confirms the selected
+node advertises enough allocatable units for the requested resource. It then
+runs a device-visibility command and a model inference smoke command in the
+serving container. A Running, Ready Pod plus successful device visibility is
+the evidence of allocation; configured requests alone are not. For DRA
+profiles, a device-specific command in the serving container is required to
+prove the allocated device is visible to the process. The profile container's
+readiness probe must still represent model-loaded readiness.
 
 The workflow is intentionally opt-in: generic GitHub-hosted runners do not
 provide arbitrary GPU/TPU devices, labels, drivers, DRA drivers, or model-server
@@ -179,13 +184,16 @@ The test namespace must not already exist; the workflow creates it and only
 deletes it if that run created it.
 
 The workflow passes only when the selected accelerator profile is scheduled,
-active, ready, the device visibility command succeeds, and inference succeeds.
-If the accelerator stays pending or fails to load and the controller selects a
-ready CPU profile, the workflow logs the observed scheduling/readiness reason
-and fallback but fails the accelerator verification: CPU fallback confirms
-availability, not GPU/TPU allocation. Review uploaded action logs before
-calling a backend/hardware combination verified. GPU and TPU checks are run as
-separate workflow dispatches against their matching hardware environments.
+active, ready, the selected node satisfies the declared placement constraints,
+the device visibility command succeeds, and inference succeeds. If the
+accelerator stays pending or fails to load and the controller selects a ready
+CPU profile, the workflow logs the observed scheduling/readiness reason and
+checks inference through the stable Service routed to that separately
+scheduled CPU Deployment. The hardware verification still fails: CPU fallback
+confirms availability, not GPU/TPU allocation. Review the job summary and
+uploaded action logs before calling a backend/hardware combination verified.
+GPU and TPU checks are run as separate workflow dispatches against their
+matching hardware environments.
 
 See [Kubernetes DRA](https://kubernetes.io/docs/concepts/scheduling-eviction/dynamic-resource-allocation/),
 [Gateway API Inference Extension](https://github.com/kubernetes-sigs/gateway-api-inference-extension),
