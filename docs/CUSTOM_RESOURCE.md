@@ -167,6 +167,15 @@ Selects the provider and model.
 | `baseURL` | No | Provider or compatible API endpoint |
 | `credentialsSecretRef` | No | Secret name and key containing credentials |
 
+For self-hosted serving, set `baseURL` to the stable ClusterIP Service exposed
+by the serving system or inference gateway. The model server and its CPU/GPU/TPU
+workloads are configured by that serving system. The Trussium Operator does not
+discover accelerators, allocate device claims, or switch provider endpoints.
+This keeps scheduling semantics aligned with the installed backend and its
+device drivers. See [Kubernetes DRA](https://kubernetes.io/docs/concepts/scheduling-eviction/dynamic-resource-allocation/)
+and [Gateway API Inference Extension](https://github.com/kubernetes-sigs/gateway-api-inference-extension)
+for cluster-level allocation and inference-pool routing.
+
 OpenAI example:
 
 ```yaml
