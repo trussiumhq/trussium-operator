@@ -177,7 +177,7 @@ func TestBuildNetworkPolicy(t *testing.T) {
 				},
 			},
 			PodSelector: &metav1.LabelSelector{
-				MatchLabels: map[string]string{"app": "gateway"},
+				MatchLabels: map[string]string{testApplicationLabel: "gateway"},
 			},
 		}},
 	}

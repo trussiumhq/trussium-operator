@@ -132,6 +132,52 @@ observe token counts:
    allocation, model loading, inference, topology, fallback, and exporter-based
    hardware metrics before those profiles are described as hardware-verified.
 
+### Running opt-in hardware validation
+
+`.github/workflows/accelerator-hardware-validation.yml` provides a manual
+GitHub Actions path for a dedicated GPU or TPU validation cluster. It builds
+the selected operator revision, installs its CRDs and controller, applies a
+cluster-specific `TrussiumRuntime`, and checks the profile's active/readiness
+status, scheduled node, rendered device resources, node selector, tolerations,
+topology constraints, device visibility, and a model inference smoke command.
+The profile container's readiness probe must still represent model-loaded
+readiness. For DRA profiles, a device-specific command in the serving container
+is required to prove the allocated device is visible to the process.
+
+The workflow is intentionally opt-in: generic GitHub-hosted runners do not
+provide arbitrary GPU/TPU devices, labels, drivers, DRA drivers, or model-server
+images. Configure protected GitHub Actions environments named
+`hardware-gpu-validation` and `hardware-tpu-validation`; each environment must
+contain a `KUBECONFIG_B64` secret for its isolated cluster and require reviewer
+approval. The workflow only runs from `main`, verifies the exact supplied
+context name, and tears down the test namespace, operator, and CRDs. Use a
+disposable cluster with no other workloads or TrussiumRuntime resources; never
+point this workflow at a production or shared cluster. The kubeconfig must be
+least-privilege for that disposable cluster and available to the runner.
+
+Before dispatching, commit a reviewed manifest under
+`test/hardware/manifests/` containing one `TrussiumRuntime` with an explicit
+namespace and the provider-specific model-server image, model arguments,
+device-plugin resource or DRA claim, node selector, tolerations, affinity,
+topology, readiness probe, and an optional CPU fallback profile. Hardware
+resource names and node configuration are not portable, so the repository does
+not ship a fabricated universal GPU or TPU manifest. Dispatch the workflow with
+the exact manifest, runtime/profile names, cluster context, an in-container
+device visibility command (for example `nvidia-smi -L` for a compatible NVIDIA
+image), and an inference command that sends a real request to the loaded model
+through `$SERVING_URL` (for example `curl --fail "$SERVING_URL/v1/models"`).
+The test namespace must not already exist; the workflow creates it and only
+deletes it if that run created it.
+
+The workflow passes only when the selected accelerator profile is scheduled,
+active, ready, the device visibility command succeeds, and inference succeeds.
+If the accelerator stays pending or fails to load and the controller selects a
+ready CPU profile, the workflow logs the observed scheduling/readiness reason
+and fallback but fails the accelerator verification: CPU fallback confirms
+availability, not GPU/TPU allocation. Review uploaded action logs before
+calling a backend/hardware combination verified. GPU and TPU checks are run as
+separate workflow dispatches against their matching hardware environments.
+
 See [Kubernetes DRA](https://kubernetes.io/docs/concepts/scheduling-eviction/dynamic-resource-allocation/),
 [Gateway API Inference Extension](https://github.com/kubernetes-sigs/gateway-api-inference-extension),
 and the CNCF article [The platform under the model](https://www.cncf.io/blog/2026/03/26/the-platform-under-the-model-how-cloud-native-powers-ai-engineering-in-production/)
