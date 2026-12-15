@@ -148,12 +148,19 @@ The workflow is intentionally opt-in: generic GitHub-hosted runners do not
 provide arbitrary GPU/TPU devices, labels, drivers, DRA drivers, or model-server
 images. Configure protected GitHub Actions environments named
 `hardware-gpu-validation` and `hardware-tpu-validation`; each environment must
-contain a `KUBECONFIG_B64` secret for its isolated cluster and require reviewer
-approval. The workflow only runs from `main`, verifies the exact supplied
-context name, and tears down the test namespace, operator, and CRDs. Use a
-disposable cluster with no other workloads or TrussiumRuntime resources; never
-point this workflow at a production or shared cluster. The kubeconfig must be
-least-privilege for that disposable cluster and available to the runner.
+contain the `KUBECONFIG_B64` secret and the `EXPECTED_KUBE_CONTEXT` and
+`EXPECTED_KUBE_API_SERVER` variables for its dedicated disposable cluster, and
+require reviewer approval. Before it installs the operator, reads diagnostics,
+or cleans up resources, the workflow compares the active context and API server
+against those protected environment values. It fails closed when either value
+is missing or differs. The context must also start with `trussium-hw-`; that
+prefix is an extra check, not cluster identity. The workflow tears down the
+test namespace, operator, and CRDs, so never point it at a production or shared
+cluster. Give the kubeconfig only the permissions required on that disposable
+cluster.
+
+Only trusted maintainers should be allowed to dispatch this workflow: its
+device-visibility and inference command inputs run inside the serving container.
 
 Before dispatching, commit a reviewed manifest under
 `test/hardware/manifests/` containing one `TrussiumRuntime` with an explicit
@@ -162,10 +169,12 @@ device-plugin resource or DRA claim, node selector, tolerations, affinity,
 topology, readiness probe, and an optional CPU fallback profile. Hardware
 resource names and node configuration are not portable, so the repository does
 not ship a fabricated universal GPU or TPU manifest. Dispatch the workflow with
-the exact manifest, runtime/profile names, cluster context, an in-container
-device visibility command (for example `nvidia-smi -L` for a compatible NVIDIA
-image), and an inference command that sends a real request to the loaded model
-through `$SERVING_URL` (for example `curl --fail "$SERVING_URL/v1/models"`).
+the exact manifest and runtime/profile names, an in-container device visibility
+command (for example `nvidia-smi -L` for a compatible NVIDIA image), and an
+inference command that sends a real request to the loaded model through
+`$SERVING_URL` (for example `curl --fail "$SERVING_URL/v1/models"`). The
+context name and API server are read from the protected GitHub Environment, not
+selected in the dispatch form.
 The test namespace must not already exist; the workflow creates it and only
 deletes it if that run created it.
 
