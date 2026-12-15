@@ -7,6 +7,12 @@ It does not install a Trussium runtime workload. Install the runtime chart from
 [`trussiumhq/trussium-helm`](https://github.com/trussiumhq/trussium-helm), then
 create `TrussiumRuntime` resources for operator-managed runtime instances.
 
+The operator chart installs the CRD with optional CPU/GPU/TPU model-serving
+profiles. Profile scheduling and readiness-based CPU fallback are documented in
+[`../../docs/ACCELERATOR_SERVING.md`](../../docs/ACCELERATOR_SERVING.md), with a
+sample resource at
+[`../../config/samples/runtime_v1alpha1_trussiumruntime_model_serving.yaml`](../../config/samples/runtime_v1alpha1_trussiumruntime_model_serving.yaml).
+
 ## Install
 
 ```bash

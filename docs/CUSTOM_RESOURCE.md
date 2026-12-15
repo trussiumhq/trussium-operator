@@ -167,6 +167,17 @@ Selects the provider and model.
 | `baseURL` | No | Provider or compatible API endpoint |
 | `credentialsSecretRef` | No | Secret name and key containing credentials |
 
+For externally operated model serving, set `baseURL` to the stable ClusterIP
+Service exposed by the serving system or inference gateway. `spec.resources`
+and `spec.scheduling` apply to the Trussium Runtime Pod, not that external model
+server. Alternatively, the optional `spec.modelServing` field lets this
+operator deploy CPU/GPU/TPU profiles behind a stable provider endpoint. The
+operator submits device requests and scheduling constraints to Kubernetes; it
+does not install hardware drivers, guarantee a device is available, or infer
+model/device compatibility. See
+[Accelerator-aware model serving](ACCELERATOR_SERVING.md) for profiles,
+readiness, fallback behavior, and validation limits.
+
 OpenAI example:
 
 ```yaml

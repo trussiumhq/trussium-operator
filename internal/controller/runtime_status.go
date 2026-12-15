@@ -39,6 +39,7 @@ const (
 	conditionTypeReady              = "Ready"
 	conditionTypeDegraded           = "Degraded"
 	conditionTypeUpgrading          = "Upgrading"
+	conditionTypeModelServingReady  = "ModelServingReady"
 
 	reasonReferencesResolved          = "ReferencesResolved"
 	reasonSecretNotFound              = "SecretNotFound"
@@ -740,6 +741,36 @@ func setRuntimeCondition(
 	)
 }
 
+func applyModelServingReadyCondition(
+	status *runtimev1alpha1.TrussiumRuntimeStatus,
+	observedGeneration int64,
+	serving *runtimev1alpha1.ModelServingStatus,
+) {
+	if serving == nil {
+		meta.RemoveStatusCondition(&status.Conditions, conditionTypeModelServingReady)
+		return
+	}
+	if serving.ActiveProfile != "" {
+		reason := "ServingProfileReady"
+		message := fmt.Sprintf("Model-serving profile %q is ready and selected for provider traffic.", serving.ActiveProfile)
+		if serving.FallbackReason != "" {
+			reason = "CPUFallbackActive"
+			message = fmt.Sprintf("CPU fallback profile %q is serving because %s", serving.ActiveProfile, serving.FallbackReason)
+		}
+		setRuntimeCondition(status, observedGeneration, conditionTypeModelServingReady, metav1.ConditionTrue, reason, message)
+		return
+	}
+
+	message := "No model-serving profile is ready; provider traffic has no active model-server endpoint."
+	for _, profile := range serving.Profiles {
+		if profile.Reason != "Inactive" {
+			message = fmt.Sprintf("No model-serving profile is ready; profile %q: %s: %s", profile.Name, profile.Reason, profile.Message)
+			break
+		}
+	}
+	setRuntimeCondition(status, observedGeneration, conditionTypeModelServingReady, metav1.ConditionFalse, "ModelServingUnavailable", message)
+}
+
 func runtimeCondition(
 	status runtimev1alpha1.TrussiumRuntimeStatus,
 	conditionType string,
@@ -849,6 +880,11 @@ func copyRuntimeStatus(
 ) runtimev1alpha1.TrussiumRuntimeStatus {
 	copiedStatus := status
 	copiedStatus.Conditions = slices.Clone(status.Conditions)
+	if status.ModelServing != nil {
+		servingStatus := *status.ModelServing
+		servingStatus.Profiles = slices.Clone(status.ModelServing.Profiles)
+		copiedStatus.ModelServing = &servingStatus
+	}
 
 	return copiedStatus
 }

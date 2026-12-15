@@ -1,0 +1,58 @@
+apiVersion: runtime.trussium.io/v1alpha1
+kind: TrussiumRuntime
+metadata:
+  name: managed-model-serving
+  namespace: trussium
+spec:
+  image:
+    repository: ghcr.io/trussiumhq/trussium
+    tag: v1.22.0
+  replicas: 1
+  provider:
+    type: openai
+    model: org/model
+  modelServing:
+    mode: auto
+    fallbackEnabled: true
+    profiles:
+      - name: gpu
+        kind: gpu
+        container:
+          name: vllm
+          image: vllm/vllm-openai:stable
+          args: ["--model", "org/model"]
+          ports:
+            - name: http
+              containerPort: 8000
+          resources:
+            limits:
+              nvidia.com/gpu: "1"
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 10
+        nodeSelector:
+          accelerator.example/type: gpu
+        tolerations:
+          - key: accelerator
+            operator: Exists
+            effect: NoSchedule
+      - name: cpu
+        kind: cpu
+        container:
+          name: vllm
+          image: vllm/vllm-openai-cpu:stable
+          args: ["--model", "org/model"]
+          ports:
+            - name: http
+              containerPort: 8000
+          resources:
+            requests:
+              cpu: "4"
+              memory: 16Gi
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 10

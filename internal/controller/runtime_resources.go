@@ -295,7 +295,9 @@ func runtimeConfigData(
 		envProviderName: string(runtimeResource.Spec.Provider.Type),
 	}
 
-	if runtimeResource.Spec.Provider.BaseURL != nil {
+	if runtimeResource.Spec.ModelServing != nil {
+		data[envProviderBaseURL] = modelServingServiceEndpoint(runtimeResource)
+	} else if runtimeResource.Spec.Provider.BaseURL != nil {
 		data[envProviderBaseURL] = *runtimeResource.Spec.Provider.BaseURL
 	}
 

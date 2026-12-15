@@ -95,6 +95,11 @@ Example:
 See [docs/CUSTOM_RESOURCE.md](docs/CUSTOM_RESOURCE.md) for the complete API
 contract.
 
+Optional CPU/GPU/TPU model-server profiles, scheduling, readiness-based routing,
+and CPU fallback are described in
+[docs/ACCELERATOR_SERVING.md](docs/ACCELERATOR_SERVING.md). A full example is in
+[`config/samples/runtime_v1alpha1_trussiumruntime_model_serving.yaml`](config/samples/runtime_v1alpha1_trussiumruntime_model_serving.yaml).
+
 ## Core Reconciliation
 
 For every `TrussiumRuntime`, the operator manages:
@@ -263,6 +268,14 @@ companion `<name>-mcp-sandbox` `Deployment`, `ClusterIP` `Service` (default port
 - `spec.mcpSandbox.secretRef`: Secret reference for `MCP_SANDBOX_TOKEN` (defaults to `trussium-mcp-sandbox` / `token`).
 - `spec.mcpSandbox.screenshotMaxDim`: optional `SCREENSHOT_MAX_DIM` downscaling cap.
 - `spec.mcpSandbox.networkPolicy.enabled`: defaults to `true`.
+
+## Self-hosted model serving
+
+`TrussiumRuntime.spec.provider.baseURL` can target an externally managed
+serving endpoint. Accelerator discovery, model compatibility, allocation, and
+profile fallback are not implemented by the current operator release. See the
+[hardware-aware serving design and validation levels](docs/ACCELERATOR_SERVING.md)
+for the intended CPU/GPU/TPU integration boundary and current limitations.
 
 ## Roadmap
 

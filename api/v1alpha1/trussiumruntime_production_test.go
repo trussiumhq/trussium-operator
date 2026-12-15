@@ -22,6 +22,8 @@ import (
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
+	"k8s.io/apimachinery/pkg/util/intstr"
 )
 
 func TestProductionPodConfigurationJSONRoundTrip(
@@ -53,6 +55,26 @@ func TestProductionPodConfigurationJSONRoundTrip(
 				},
 				Affinity: &corev1.Affinity{
 					NodeAffinity: &corev1.NodeAffinity{},
+				},
+			},
+			ModelServing: &ModelServingSpec{
+				Mode: ServingModeAuto, FallbackEnabled: true,
+				Profiles: []ModelServingProfileSpec{
+					{
+						Name: "gpu-a100", Kind: ServingProfileGPU,
+						Container: corev1.Container{
+							Name: "server", Image: "example/server:v1",
+							Resources:      corev1.ResourceRequirements{Limits: corev1.ResourceList{"nvidia.com/gpu": resource.MustParse("1")}},
+							ReadinessProbe: &corev1.Probe{ProbeHandler: corev1.ProbeHandler{HTTPGet: &corev1.HTTPGetAction{Path: "/health/ready", Port: intstr.FromInt32(8000)}}},
+						},
+						NodeSelector:              map[string]string{"accelerator.example/class": "a100"},
+						Tolerations:               []corev1.Toleration{{Key: "accelerator", Operator: corev1.TolerationOpExists, Effect: corev1.TaintEffectNoSchedule}},
+						TopologySpreadConstraints: []corev1.TopologySpreadConstraint{{MaxSkew: 1, TopologyKey: "topology.kubernetes.io/zone", WhenUnsatisfiable: corev1.DoNotSchedule}},
+					},
+					{
+						Name: "cpu", Kind: ServingProfileCPU,
+						Container: corev1.Container{Name: "server", Image: "example/server:v1", ReadinessProbe: &corev1.Probe{ProbeHandler: corev1.ProbeHandler{HTTPGet: &corev1.HTTPGetAction{Path: "/health/ready", Port: intstr.FromInt32(8000)}}}},
+					},
 				},
 			},
 		},
@@ -98,5 +120,9 @@ func TestProductionPodConfigurationJSONRoundTrip(
 			original.Spec.Scheduling,
 			decoded.Spec.Scheduling,
 		)
+	}
+
+	if !reflect.DeepEqual(original.Spec.ModelServing, decoded.Spec.ModelServing) {
+		t.Fatalf("model-serving profiles changed during JSON round trip: expected %#v, received %#v", original.Spec.ModelServing, decoded.Spec.ModelServing)
 	}
 }

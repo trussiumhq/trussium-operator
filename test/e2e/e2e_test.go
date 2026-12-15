@@ -1826,6 +1826,111 @@ spec:
 			},
 		)
 
+		It("should report simulated accelerator scheduling failure and route to a ready CPU fallback", func() {
+			const servingRuntimeName = "accelerator-fallback-smoke"
+			defer func() {
+				cmd := exec.Command("kubectl", "delete", "trussiumruntime", servingRuntimeName, "-n", namespace, "--ignore-not-found", "--wait=false")
+				_, _ = utils.Run(cmd)
+			}()
+
+			manifest := fmt.Sprintf(`apiVersion: runtime.trussium.io/v1alpha1
+kind: TrussiumRuntime
+metadata:
+  name: %s
+  namespace: %s
+spec:
+  replicas: 0
+  image:
+    repository: %s
+    tag: %s
+  provider:
+    type: openai
+    model: test-model
+  modelServing:
+    mode: auto
+    fallbackEnabled: true
+    profiles:
+      - name: simulated-gpu
+        kind: gpu
+        container:
+          name: server
+          image: nginxinc/nginx-unprivileged:1.27-alpine
+          ports:
+            - name: http
+              containerPort: 8080
+          resources:
+            requests:
+              vendor.example/gpu: "1"
+            limits:
+              vendor.example/gpu: "1"
+          securityContext:
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+            seccompProfile:
+              type: RuntimeDefault
+          readinessProbe:
+            httpGet:
+              path: /
+              port: http
+            periodSeconds: 5
+      - name: cpu
+        kind: cpu
+        container:
+          name: server
+          image: nginxinc/nginx-unprivileged:1.27-alpine
+          ports:
+            - name: http
+              containerPort: 8080
+          securityContext:
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+            seccompProfile:
+              type: RuntimeDefault
+          readinessProbe:
+            httpGet:
+              path: /
+              port: http
+            periodSeconds: 5
+`, servingRuntimeName, namespace, runtimeImageRepository, initialRuntimeImageTag)
+			cmd := exec.Command("kubectl", "apply", "-f", "-")
+			cmd.Stdin = strings.NewReader(manifest)
+			_, err := utils.Run(cmd)
+			Expect(err).NotTo(HaveOccurred(), "Failed to create simulated accelerator serving profile")
+
+			By("waiting for the operator to select the ready CPU fallback")
+			Eventually(func(g Gomega) {
+				cmd := exec.Command("kubectl", "get", "trussiumruntime", servingRuntimeName, "-n", namespace, "-o", "jsonpath={.status.modelServing.activeProfile}")
+				output, err := utils.Run(cmd)
+				g.Expect(err).NotTo(HaveOccurred())
+				g.Expect(output).To(Equal("cpu"))
+			}, 3*time.Minute, 2*time.Second).Should(Succeed())
+
+			cmd = exec.Command("kubectl", "get", "service", servingRuntimeName+"-model-serving", "-n", namespace, "-o", `go-template={{ index .spec.selector "runtime.trussium.io/serving-profile" }}`)
+			output, err := utils.Run(cmd)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(output).To(Equal("cpu"), "the stable service must route to the CPU fallback")
+
+			cmd = exec.Command("kubectl", "get", "trussiumruntime", servingRuntimeName, "-n", namespace, "-o", "jsonpath={.status.modelServing.fallbackReason}")
+			output, err = utils.Run(cmd)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(output).To(ContainSubstring("Unschedulable"), "fallback status should preserve the scheduler reason")
+
+			By("verifying the CPU serving Deployment reaches readiness")
+			cmd = exec.Command("kubectl", "wait", "--for=condition=Available", "deployment/"+servingRuntimeName+"-serve-cpu", "-n", namespace, "--timeout=3m")
+			_, err = utils.Run(cmd)
+			Expect(err).NotTo(HaveOccurred())
+
+			By("confirming the GPU profile remains a simulated unscheduled request")
+			cmd = exec.Command("kubectl", "get", "pods", "-n", namespace, "-l", "runtime.trussium.io/serving-profile=simulated-gpu", "-o", "jsonpath={.items[0].status.conditions[?(@.type=='PodScheduled')].reason}")
+			output, err = utils.Run(cmd)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(output).To(Equal("Unschedulable"))
+		})
+
 		// +kubebuilder:scaffold:e2e-webhooks-checks
 	})
 })
