@@ -71,7 +71,11 @@ while (( SECONDS < deadline )); do
   if [[ -n "$observed" ]]; then
     active="$(jq -r '.status.modelServing.activeProfile // empty' <<<"$observed")"
     prof="$(jq -c --arg name "$PROFILE_NAME" '.status.modelServing.profiles[]? | select(.name == $name)' <<<"$observed" | head -n 1)"
-    if [[ "$(jq -r '.ready // false' <<<"${prof:-{}}" 2>/dev/null || echo false)" == "true" && "$active" == "$PROFILE_NAME" ]]; then
+    profile_ready=false
+    if [[ -n "$prof" ]]; then
+      profile_ready="$(jq -r '.ready // false' <<<"$prof")"
+    fi
+    if [[ "$profile_ready" == "true" && "$active" == "$PROFILE_NAME" ]]; then
       break
     fi
   fi
@@ -153,7 +157,7 @@ if [[ -n "${DEVICE_RESOURCE_NAME:-}" ]]; then
 fi
 
 echo "Profile '${PROFILE_NAME}' (${profile_kind}) scheduled on node '${node_name}' and reports ready/active."
-if [[ "$(jq '.spec.resourceClaims // [] | length' <<<"$profile_json")" -gt 0 ]]; then
+if [[ "$(jq '.resourceClaims // [] | length' <<<"$profile_json")" -gt 0 ]]; then
   echo "DRA ResourceClaims configured: $(jq -c '.spec.resourceClaims' <<<"$pod")"
 fi
 kubectl exec -n "$NAMESPACE" "$pod_name" -c "$container_name" -- sh -ec "$DEVICE_CHECK_COMMAND"

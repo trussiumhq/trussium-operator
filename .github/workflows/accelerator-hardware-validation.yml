@@ -67,6 +67,8 @@ jobs:
           persist-credentials: false
       - name: Validate hardware verification script syntax
         run: bash -n hack/verify-hardware-serving.sh
+      - name: Test simulated verifier scenarios
+        run: python3 test/hardware/test_verify_hardware_serving.py
 
   hardware-validation:
     name: Validate ${{ inputs.accelerator }} serving
