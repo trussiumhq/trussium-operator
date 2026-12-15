@@ -272,10 +272,16 @@ companion `<name>-mcp-sandbox` `Deployment`, `ClusterIP` `Service` (default port
 ## Self-hosted model serving
 
 `TrussiumRuntime.spec.provider.baseURL` can target an externally managed
-serving endpoint. Accelerator discovery, model compatibility, allocation, and
-profile fallback are not implemented by the current operator release. See the
-[hardware-aware serving design and validation levels](docs/ACCELERATOR_SERVING.md)
-for the intended CPU/GPU/TPU integration boundary and current limitations.
+serving endpoint; in that mode, the external serving controller owns model
+lifecycle and accelerator allocation. For operator-managed serving,
+`spec.modelServing` supports CPU, GPU, and TPU profiles, with CPU as the default
+and optional fallback to a separately configured CPU profile. Kubernetes and
+the installed device integration perform accelerator allocation; the operator
+does not install drivers or device plugins, or infer model/device compatibility.
+Real GPU/TPU allocation still requires validation on a cluster with the
+corresponding hardware and device integration. See the
+[accelerator serving guide](docs/ACCELERATOR_SERVING.md) for configuration,
+ownership boundaries, and validation levels.
 
 ## Roadmap
 
