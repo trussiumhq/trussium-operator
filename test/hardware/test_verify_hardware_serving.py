@@ -155,7 +155,11 @@ def make_scenario(kind: str = "gpu", *, fallback: bool = False) -> dict:
             "activeProfile": observed_active,
             "fallbackReason": "Unschedulable: no matching accelerator capacity" if fallback else "",
             "profiles": [
-                {"name": selected["name"], "kind": kind, "ready": not fallback},
+                {
+                    "name": selected["name"], "kind": kind, "ready": not fallback,
+                    "reason": "Unschedulable" if fallback else "Ready",
+                    "message": "no matching accelerator capacity" if fallback else "model loaded",
+                },
                 *([{"name": "cpu", "kind": "cpu", "ready": True}] if fallback else []),
             ],
         }},
@@ -190,24 +194,46 @@ def make_scenario(kind: str = "gpu", *, fallback: bool = False) -> dict:
                 "spec": {"template": {"spec": pod_spec}}}
 
     chosen = next(p for p in profiles if p["name"] == observed_active)
+    chosen_deployment = deployment_for(chosen)
     pod = {
         "metadata": {"name": "runtime-serve-" + chosen["name"] + "-pod"},
-        "spec": {"nodeName": "node-test", "resourceClaims": chosen.get("resourceClaims", [])},
+        "spec": dict(chosen_deployment["spec"]["template"]["spec"], nodeName="node-test"),
         "status": {
             "phase": "Running",
             "conditions": [{"type": "Ready", "status": "True"}],
         },
     }
+    node_labels = dict(chosen.get("nodeSelector", {}))
+    for constraint in chosen.get("topologySpreadConstraints", []):
+        node_labels.setdefault(constraint["topologyKey"], "zone-a")
+    affinity = chosen.get("affinity") or {}
+    required = affinity.get("nodeAffinity", {}).get(
+        "requiredDuringSchedulingIgnoredDuringExecution", {}
+    )
+    for term in required.get("nodeSelectorTerms", []):
+        for expression in term.get("matchExpressions", []):
+            if expression.get("operator") == "In" and expression.get("values"):
+                node_labels.setdefault(expression["key"], expression["values"][0])
+    node_taints = ([{
+        "key": "accelerator", "value": "gpu", "effect": "NoSchedule",
+    }] if kind == "gpu" else [])
     return {
         "runtime": runtime,
         "observedRuntime": observed,
         "pods": {chosen["name"]: [pod]},
-        "deployments": {chosen["name"]: [deployment_for(chosen)]},
+        "deployments": {chosen["name"]: [chosen_deployment]},
         "service": {"metadata": {"name": "runtime-model-serving"}, "spec": {
             "selector": {"runtime.trussium.io/serving-profile": observed_active},
             "ports": [{"port": 8000}],
         }},
-        "node": {"metadata": {"name": "node-test", "labels": chosen.get("nodeSelector", {})}},
+        "node": {
+            "metadata": {
+                "name": "node-test", "labels": node_labels, "taints": node_taints,
+            },
+            "status": {"allocatable": {
+                "vendor.example/gpu": "1", "vendor.example/tpu": "1",
+            }},
+        },
     }
 
 
@@ -244,6 +270,7 @@ class HardwareVerifierTests(unittest.TestCase):
             "PROFILE_NAME": "accelerator",
             "EXPECTED_ACCELERATOR": kind,
             "DEVICE_CHECK_COMMAND": "check-accelerator-device",
+            "DEVICE_RESOURCE_NAME": "vendor.example/gpu" if kind == "gpu" else "vendor.example/tpu",
             "INFERENCE_CHECK_COMMAND": 'curl --fail "$SERVING_URL/v1/models"',
             "MANIFEST": str(manifest_path),
             "WAIT_TIMEOUT_SECONDS": timeout,
@@ -270,6 +297,36 @@ class HardwareVerifierTests(unittest.TestCase):
         self.assertIn("DRA ResourceClaims configured", result.stdout)
         self.assertIn("check-accelerator-device", log_path.read_text(encoding="utf-8"))
 
+    def test_scheduled_node_must_satisfy_required_affinity(self) -> None:
+        scenario = make_scenario("tpu")
+        scenario["node"]["metadata"]["labels"].pop("accelerator.example/topology")
+        result, log_path, _ = self.run_verifier(scenario, kind="tpu")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("does not satisfy required node affinity", result.stderr)
+        self.assertNotIn("check-accelerator-device", log_path.read_text(encoding="utf-8"))
+
+    def test_scheduled_node_must_have_topology_label(self) -> None:
+        scenario = make_scenario("gpu")
+        scenario["node"]["metadata"]["labels"].pop("topology.kubernetes.io/zone")
+        result, _, _ = self.run_verifier(scenario, kind="gpu")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("missing topology label topology.kubernetes.io/zone", result.stderr)
+
+    def test_scheduled_node_hard_taints_must_be_tolerated(self) -> None:
+        scenario = make_scenario("gpu")
+        scenario["node"]["metadata"]["taints"][0]["key"] = "unrelated"
+        result, _, _ = self.run_verifier(scenario, kind="gpu")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("untolerated hard taint unrelated=gpu:NoSchedule", result.stderr)
+
+    def test_scheduled_node_must_have_requested_device_capacity(self) -> None:
+        scenario = make_scenario("gpu")
+        scenario["node"]["status"]["allocatable"]["vendor.example/gpu"] = "0"
+        result, log_path, _ = self.run_verifier(scenario, kind="gpu")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("allocatable vendor.example/gpu=0 does not satisfy requested 1", result.stderr)
+        self.assertNotIn("check-accelerator-device", log_path.read_text(encoding="utf-8"))
+
     def test_unready_accelerator_reports_reason_and_exercises_cpu_fallback(self) -> None:
         result, log_path, summary_path = self.run_verifier(
             make_scenario("gpu", fallback=True), kind="gpu", timeout="0",
@@ -280,6 +337,18 @@ class HardwareVerifierTests(unittest.TestCase):
         calls = log_path.read_text(encoding="utf-8")
         self.assertIn("runtime-serve-cpu-pod", calls)
         self.assertIn("SERVING_URL='http://runtime-model-serving.hw-test.svc:8000'", calls)
+
+    def test_model_load_failure_is_reported_while_cpu_fallback_is_verified(self) -> None:
+        scenario = make_scenario("gpu", fallback=True)
+        profile_status = scenario["observedRuntime"]["status"]["modelServing"]["profiles"][0]
+        profile_status.update({"reason": "ModelNotReady", "message": "weights exceeded GPU memory"})
+        scenario["observedRuntime"]["status"]["modelServing"]["fallbackReason"] = (
+            'profile "accelerator" is not ready (ModelNotReady): weights exceeded GPU memory'
+        )
+        result, _, summary = self.run_verifier(scenario, kind="gpu", timeout="0")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("ModelNotReady: weights exceeded GPU memory", result.stderr)
+        self.assertIn("CPU fallback Service inference: passed", summary.read_text(encoding="utf-8"))
 
     def test_wrong_context_is_refused_before_creating_namespace(self) -> None:
         result, log_path, _ = self.run_verifier(
