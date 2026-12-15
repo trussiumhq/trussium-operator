@@ -71,7 +71,7 @@ func (r *TrussiumRuntimeReconciler) reconcileModelServingResources(
 	readyByName := make(map[string]bool, len(spec.Profiles))
 	for _, profile := range spec.Profiles {
 		if len(profile.Name) > 40 || len(validation.IsDNS1123Label(profile.Name)) > 0 {
-			return fmt.Errorf("modelServing profile name %q must be a DNS label of at most 40 characters", profile.Name)
+			return modelServingObservation{}, fmt.Errorf("modelServing profile name %q must be a DNS label of at most 40 characters", profile.Name)
 		}
 		desiredNames[profile.Name] = struct{}{}
 		desiredReplicas := int32(0)
