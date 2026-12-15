@@ -264,6 +264,14 @@ companion `<name>-mcp-sandbox` `Deployment`, `ClusterIP` `Service` (default port
 - `spec.mcpSandbox.screenshotMaxDim`: optional `SCREENSHOT_MAX_DIM` downscaling cap.
 - `spec.mcpSandbox.networkPolicy.enabled`: defaults to `true`.
 
+## Self-hosted model serving
+
+`TrussiumRuntime.spec.provider.baseURL` can target an externally managed
+serving endpoint. Accelerator discovery, model compatibility, allocation, and
+profile fallback are not implemented by the current operator release. See the
+[hardware-aware serving design and validation levels](docs/ACCELERATOR_SERVING.md)
+for the intended CPU/GPU/TPU integration boundary and current limitations.
+
 ## Roadmap
 
 The public operator roadmap is maintained in [ROADMAP.md](ROADMAP.md).
