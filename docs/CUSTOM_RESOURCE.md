@@ -168,11 +168,12 @@ Selects the provider and model.
 | `credentialsSecretRef` | No | Secret name and key containing credentials |
 
 Today, self-hosted serving is external: set `baseURL` to the stable ClusterIP
-Service exposed by the serving system or inference gateway. The model server
-and its CPU/GPU/TPU workloads are configured by that serving system. This
-Operator release does not discover accelerators, allocate device claims, or
-switch provider endpoints. The hardware-aware serving design and its current
-implementation status are documented in
+Service exposed by the serving system or inference gateway. `spec.resources`
+and `spec.scheduling` apply to the Trussium Runtime Pod, not the external model
+server. Configure the model server's CPU/GPU/TPU requests and scheduling in its
+serving system. This Operator release does not discover model/device
+compatibility, create DRA resource claims, or switch provider endpoints. The
+hardware-aware serving design and its current implementation status are documented in
 [Accelerator-aware model serving](ACCELERATOR_SERVING.md).
 
 OpenAI example:

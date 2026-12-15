@@ -4,10 +4,15 @@
 
 `TrussiumRuntime.spec.provider.baseURL` can point to an independently operated
 OpenAI-compatible or Ollama endpoint, including a Kubernetes Service. The
-operator does not currently deploy model servers, discover accelerator
-compatibility, allocate GPU/TPU devices, or switch traffic between serving
-profiles. A configured URL proves only that an endpoint was configured; it does
-not prove that a model is loaded or that an accelerator is being used.
+operator can set resource requests/limits and Pod scheduling constraints for
+the **Trussium Runtime container**. For example, a user can request a device
+plugin extended resource for that Pod; the Kubernetes scheduler and installed
+device integration perform the allocation. Those fields do not configure an
+external model-server Pod. The operator does not deploy model servers, discover
+model/device compatibility, create DRA ResourceClaims, or switch traffic
+between serving profiles. A configured URL proves only that an endpoint was
+configured; it does not prove that a model is loaded or that an accelerator is
+being used.
 
 ## Intended architecture
 
@@ -27,6 +32,9 @@ instead of encoding vendor-specific device logic in the Runtime API:
 
 - Kubernetes schedules CPU and device-plugin extended resources using normal
   Pod resource requests, node selectors, tolerations, and topology constraints.
+  Existing `spec.resources` and `spec.scheduling` fields configure the Trussium
+  Runtime Pod only; model-server workloads need equivalent configuration in
+  their serving controller or chart.
 - Dynamic Resource Allocation (DRA) is an optional allocation path where the
   cluster version, drivers, and serving backend support it. DRA availability
   alone does not establish that a device can serve a particular model.
