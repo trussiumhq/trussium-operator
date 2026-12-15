@@ -1,0 +1,204 @@
+name: Accelerator hardware validation
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      accelerator:
+        description: Hardware profile to validate on an isolated cluster
+        required: true
+        type: choice
+        options:
+          - gpu
+          - tpu
+      runtime_name:
+        description: TrussiumRuntime name in the manifest
+        required: true
+        type: string
+      namespace:
+        description: Dedicated test namespace in the manifest
+        required: true
+        type: string
+      profile_name:
+        description: GPU or TPU serving profile name
+        required: true
+        type: string
+      manifest:
+        description: Repository-relative path to a cluster-specific TrussiumRuntime manifest
+        required: true
+        type: string
+      expected_context:
+        description: Exact kubectl context name for the disposable hardware validation cluster
+        required: true
+        type: string
+      device_resource_name:
+        description: Optional device-plugin resource key (for example nvidia.com/gpu); leave empty for DRA-only profiles
+        required: false
+        type: string
+      device_check_command:
+        description: In-container command that must prove the device is visible (for example nvidia-smi -L)
+        required: true
+        type: string
+      inference_check_command:
+        description: In-container command that makes a real request to the loaded model and exits non-zero on failure
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: accelerator-hardware-${{ inputs.accelerator }}
+  cancel-in-progress: false
+
+jobs:
+  validate-workflow:
+    if: github.event_name != 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Check out the selected revision
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Validate hardware verification script syntax
+        run: bash -n hack/verify-hardware-serving.sh
+
+  hardware-validation:
+    name: Validate ${{ inputs.accelerator }} serving
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: hardware-${{ inputs.accelerator }}-validation
+    permissions:
+      contents: read
+      packages: write
+    env:
+      EXPECTED_CONTEXT: ${{ inputs.expected_context }}
+      NAMESPACE: ${{ inputs.namespace }}
+      RUNTIME_NAME: ${{ inputs.runtime_name }}
+      PROFILE_NAME: ${{ inputs.profile_name }}
+      EXPECTED_ACCELERATOR: ${{ inputs.accelerator }}
+      DEVICE_RESOURCE_NAME: ${{ inputs.device_resource_name }}
+      DEVICE_CHECK_COMMAND: ${{ inputs.device_check_command }}
+      INFERENCE_CHECK_COMMAND: ${{ inputs.inference_check_command }}
+      MANIFEST: ${{ inputs.manifest }}
+      WAIT_TIMEOUT_SECONDS: "1800"
+    steps:
+      - name: Check out the selected revision
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Validate inputs and tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$MANIFEST" == test/hardware/manifests/* ]] || { echo "manifest must be under test/hardware/manifests/" >&2; exit 2; }
+          [[ "$MANIFEST" != *..* && -f "$MANIFEST" ]] || { echo "manifest path is invalid or missing" >&2; exit 2; }
+          [[ "$EXPECTED_CONTEXT" == trussium-hw-* ]] || { echo "context alias must start with trussium-hw-" >&2; exit 2; }
+          command -v jq >/dev/null
+          bash -n hack/verify-hardware-serving.sh
+          [[ -n "${KUBECONFIG_B64:-}" ]] || { echo "configure KUBECONFIG_B64 in the protected GitHub environment" >&2; exit 2; }
+        env:
+          KUBECONFIG_B64: ${{ secrets.KUBECONFIG_B64 }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Set up Go for installing the candidate operator
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - name: Set up kubectl
+        uses: azure/setup-kubectl@v4
+        with:
+          version: latest
+
+      - name: Authenticate to GitHub Container Registry
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Configure isolated cluster access
+        shell: bash
+        env:
+          KUBECONFIG_B64: ${{ secrets.KUBECONFIG_B64 }}
+        run: |
+          set -euo pipefail
+          install -d -m 700 "$RUNNER_TEMP/kube"
+          printf '%s' "$KUBECONFIG_B64" | base64 --decode > "$RUNNER_TEMP/kube/config"
+          chmod 600 "$RUNNER_TEMP/kube/config"
+          echo "KUBECONFIG=$RUNNER_TEMP/kube/config" >> "$GITHUB_ENV"
+          actual="$(kubectl config current-context)"
+          [[ "$actual" == trussium-hw-* ]] || { echo "Refusing non-validation context '$actual'" >&2; exit 2; }
+          [[ "$actual" == "$EXPECTED_CONTEXT" ]] || { echo "Refusing context '$actual'; expected '$EXPECTED_CONTEXT'" >&2; exit 2; }
+          kubectl get nodes -o wide
+
+      - name: Build and publish candidate operator image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          push: true
+          tags: ghcr.io/${{ github.repository }}:hardware-${{ github.sha }}
+          labels: org.opencontainers.image.revision=${{ github.sha }}
+          provenance: mode=max
+          sbom: true
+
+      - name: Install candidate operator in the dedicated cluster
+        env:
+          OPERATOR_INSTALL_MARKER: ${{ runner.temp }}/hardware-validation-operator-installed
+          IMG: ghcr.io/${{ github.repository }}:hardware-${{ github.sha }}
+        run: |
+          touch "$OPERATOR_INSTALL_MARKER"
+          make install IMG="$IMG"
+          make deploy IMG="$IMG"
+          kubectl rollout status deployment/controller-manager -n system --timeout=5m
+
+      - name: Apply and verify real hardware serving
+        env:
+          NAMESPACE_CREATED_MARKER: ${{ runner.temp }}/hardware-validation-namespace-created
+        run: hack/verify-hardware-serving.sh
+
+      - name: Collect diagnostics and fallback outcome
+        if: always() && env.KUBECONFIG != ''
+        run: |
+          set +e
+          kubectl get trussiumruntime "$RUNTIME_NAME" -n "$NAMESPACE" -o yaml
+          kubectl get pods -n "$NAMESPACE" -o wide
+          kubectl get events -n "$NAMESPACE" --sort-by=.lastTimestamp
+          kubectl get resourceclaims -n "$NAMESPACE" -o yaml
+
+      - name: Remove test resources and operator from disposable cluster
+        if: always() && env.KUBECONFIG != ''
+        env:
+          NAMESPACE_CREATED_MARKER: ${{ runner.temp }}/hardware-validation-namespace-created
+          OPERATOR_INSTALL_MARKER: ${{ runner.temp }}/hardware-validation-operator-installed
+        run: |
+          set +e
+          actual="$(kubectl config current-context 2>/dev/null)"
+          if [[ "$actual" != "$EXPECTED_CONTEXT" || "$actual" != trussium-hw-* ]]; then
+            echo "Skipping cleanup: current context '$actual' is not the expected disposable validation cluster." >&2
+            exit 0
+          fi
+          if [[ -f "$NAMESPACE_CREATED_MARKER" ]]; then
+            kubectl delete namespace "$NAMESPACE" --wait=false
+          else
+            echo "Test namespace was not created by this run; leaving it untouched."
+          fi
+          if [[ -f "$OPERATOR_INSTALL_MARKER" ]]; then
+            make undeploy
+            make uninstall
+          else
+            echo "Operator was not installed by this run; leaving cluster-scoped resources untouched."
+          fi
+
+      - name: Remove temporary kubeconfig
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/kube"

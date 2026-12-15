@@ -124,6 +124,56 @@ func TestBuildModelServingDeploymentPreservesDRAClaim(t *testing.T) {
 	}
 }
 
+func TestBuildModelServingDeploymentPreservesTPUScheduling(t *testing.T) {
+	t.Parallel()
+
+	tolerations := []corev1.Toleration{{
+		Key: "cloud.google.com/gke-tpu", Operator: corev1.TolerationOpExists,
+		Effect: corev1.TaintEffectNoSchedule,
+	}}
+	topology := []corev1.TopologySpreadConstraint{{
+		MaxSkew: 1, TopologyKey: "topology.kubernetes.io/zone",
+		WhenUnsatisfiable: corev1.DoNotSchedule,
+		LabelSelector:     &metav1.LabelSelector{MatchLabels: map[string]string{"app": "model"}},
+	}}
+	resources := corev1.ResourceRequirements{
+		Requests: corev1.ResourceList{"google.com/tpu": resource.MustParse("1"), corev1.ResourceCPU: resource.MustParse("4")},
+		Limits:   corev1.ResourceList{"google.com/tpu": resource.MustParse("1")},
+	}
+	affinity := &corev1.Affinity{NodeAffinity: &corev1.NodeAffinity{
+		RequiredDuringSchedulingIgnoredDuringExecution: &corev1.NodeSelector{NodeSelectorTerms: []corev1.NodeSelectorTerm{{
+			MatchExpressions: []corev1.NodeSelectorRequirement{{Key: "cloud.google.com/gke-tpu-topology", Operator: corev1.NodeSelectorOpIn, Values: []string{"2x2"}}},
+		}}},
+	}}
+	runtimeResource := newTestRuntime()
+	profile := runtimev1alpha1.ModelServingProfileSpec{
+		Name: testServingTPUProfile, Kind: runtimev1alpha1.ServingProfileTPU,
+		Container:    corev1.Container{Name: "vllm-tpu", Image: "example/tpu-server:v1", Resources: resources, ReadinessProbe: servingReadinessProbe()},
+		NodeSelector: map[string]string{"cloud.google.com/gke-tpu-topology": "2x2"},
+		Tolerations:  tolerations, Affinity: affinity, TopologySpreadConstraints: topology,
+	}
+
+	deployment := buildModelServingDeployment(runtimeResource, profile, 1)
+	podSpec := deployment.Spec.Template.Spec
+	if !reflect.DeepEqual(podSpec.Containers[0].Resources, resources) {
+		t.Fatalf("TPU resource request was not preserved: got %#v, want %#v", podSpec.Containers[0].Resources, resources)
+	}
+	if !reflect.DeepEqual(podSpec.NodeSelector, profile.NodeSelector) {
+		t.Fatalf("TPU node selector was not preserved: got %#v, want %#v", podSpec.NodeSelector, profile.NodeSelector)
+	}
+	if !reflect.DeepEqual(podSpec.Tolerations, tolerations) {
+		t.Fatalf("TPU tolerations were not preserved: got %#v, want %#v", podSpec.Tolerations, tolerations)
+	}
+	if !reflect.DeepEqual(podSpec.Affinity, affinity) {
+		t.Fatalf("TPU affinity was not preserved: got %#v, want %#v", podSpec.Affinity, affinity)
+	}
+	wantTopology := append([]corev1.TopologySpreadConstraint(nil), topology...)
+	wantTopology[0].LabelSelector = mergeServingTopologySelector(topology[0].LabelSelector, modelServingProfileSelector(runtimeResource, profile.Name))
+	if !reflect.DeepEqual(podSpec.TopologySpreadConstraints, wantTopology) {
+		t.Fatalf("TPU topology constraints were not preserved: got %#v, want %#v", podSpec.TopologySpreadConstraints, wantTopology)
+	}
+}
+
 func TestBuildModelServingServiceSelectsActiveProfile(t *testing.T) {
 	t.Parallel()
 
