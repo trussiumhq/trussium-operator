@@ -65,7 +65,7 @@ func TestBuildModelServingDeploymentPreservesProfileScheduling(t *testing.T) {
 
 	deployment := buildModelServingDeployment(runtimeResource, profile, 1)
 	podSpec := deployment.Spec.Template.Spec
-	if deployment.Name != "test-runtime-serve-gpu-a100" {
+	if deployment.Name != "production-serve-gpu-a100" {
 		t.Fatalf("unexpected profile Deployment name %q", deployment.Name)
 	}
 	if got := podSpec.Containers[0].Resources; !reflect.DeepEqual(got, resources) {
