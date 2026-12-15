@@ -41,6 +41,7 @@ const (
 	testServingCPUProfile     = testNodeSelectorValue
 	testServingTPUProfile     = "tpu"
 	testServingImage          = "example/server:v1"
+	testApplicationLabel      = "app"
 )
 
 func TestBuildModelServingDeploymentPreservesProfileScheduling(t *testing.T) {
@@ -53,7 +54,7 @@ func TestBuildModelServingDeploymentPreservesProfileScheduling(t *testing.T) {
 	topology := []corev1.TopologySpreadConstraint{{
 		MaxSkew: 1, TopologyKey: "topology.kubernetes.io/zone",
 		WhenUnsatisfiable: corev1.DoNotSchedule,
-		LabelSelector:     &metav1.LabelSelector{MatchLabels: map[string]string{"app": "model"}},
+		LabelSelector:     &metav1.LabelSelector{MatchLabels: map[string]string{testApplicationLabel: "model"}},
 	}}
 	resources := corev1.ResourceRequirements{
 		Requests: corev1.ResourceList{
@@ -134,7 +135,7 @@ func TestBuildModelServingDeploymentPreservesTPUScheduling(t *testing.T) {
 	topology := []corev1.TopologySpreadConstraint{{
 		MaxSkew: 1, TopologyKey: "topology.kubernetes.io/zone",
 		WhenUnsatisfiable: corev1.DoNotSchedule,
-		LabelSelector:     &metav1.LabelSelector{MatchLabels: map[string]string{"app": "model"}},
+		LabelSelector:     &metav1.LabelSelector{MatchLabels: map[string]string{testApplicationLabel: "model"}},
 	}}
 	resources := corev1.ResourceRequirements{
 		Requests: corev1.ResourceList{"google.com/tpu": resource.MustParse("1"), corev1.ResourceCPU: resource.MustParse("4")},
