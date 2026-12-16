@@ -218,6 +218,26 @@ successful live runs using the [accelerator validation record](HARDWARE_VALIDATI
 GPU and TPU checks are run as separate workflow dispatches against their
 matching hardware environments.
 
+### CPU open model inference smoke
+
+`.github/workflows/cpu-model-inference.yml` runs manually or weekly on a
+GitHub-hosted Ubuntu runner. It creates a disposable Kind cluster, installs the
+operator chart, deploys CPU-only Ollama, pulls `llama3.2:1b`, and creates a
+`TrussiumRuntime` configured for that Ollama endpoint. It waits for the
+operator-managed runtime to become Ready, posts a short chat prompt through the
+runtime Service, and fails if the assistant response is empty. It uses no
+provider API credentials and does not require GPU/TPU resources. The job has a
+30-minute overall limit to bound model-download and inference time.
+
+This smoke test downloads roughly 1.3 GB of model data per run, so it is
+deliberately not part of every pull request. Maintainers can dispatch it from
+Actions for a change that affects CPU model serving. The model is Meta Llama
+3.2 1B Instruct distributed through Ollama; users must comply with Meta's
+applicable [Llama 3.2 license](https://www.llama.com/llama3_2/license/).
+Passing proves one CPU model can generate a response through this operator,
+runtime image, Ollama version, and Kind configuration. It does not establish
+performance, all-model compatibility, or provider-neutral accelerator support.
+
 See [Kubernetes DRA](https://kubernetes.io/docs/concepts/scheduling-eviction/dynamic-resource-allocation/),
 [Gateway API Inference Extension](https://github.com/kubernetes-sigs/gateway-api-inference-extension),
 and the CNCF article [The platform under the model](https://www.cncf.io/blog/2026/03/26/the-platform-under-the-model-how-cloud-native-powers-ai-engineering-in-production/)
