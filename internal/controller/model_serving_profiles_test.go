@@ -36,6 +36,8 @@ import (
 )
 
 const (
+	testRuntimeKind           = "TrussiumRuntime"
+	testGPUResourceName       = "vendor.example/gpu"
 	testServingGPUProfileA100 = "gpu-a100"
 	testServingGPUProfile     = "gpu"
 	testServingCPUProfile     = testNodeSelectorValue
@@ -257,7 +259,7 @@ func TestControlledByRuntimeRequiresMatchingUID(t *testing.T) {
 	runtimeResource.UID = types.UID("runtime-uid")
 	controller := true
 	deployment := &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{OwnerReferences: []metav1.OwnerReference{{
-		APIVersion: runtimev1alpha1.GroupVersion.String(), Kind: "TrussiumRuntime", Name: runtimeResource.Name,
+		APIVersion: runtimev1alpha1.GroupVersion.String(), Kind: testRuntimeKind, Name: runtimeResource.Name,
 		UID: types.UID("old-runtime-uid"), Controller: &controller,
 	}}}}
 	if controlledByRuntime(deployment, runtimeResource) {
@@ -367,7 +369,7 @@ func TestReconcileModelServingUsesReadyCPUWhenAcceleratorIsUnschedulable(t *test
 				Name: testServingGPUProfile, Kind: runtimev1alpha1.ServingProfileGPU,
 				Container: corev1.Container{
 					Name: modelServingServerValue, Image: testServingImage,
-					Resources:      corev1.ResourceRequirements{Limits: corev1.ResourceList{"vendor.example/gpu": resource.MustParse("1")}},
+					Resources:      corev1.ResourceRequirements{Limits: corev1.ResourceList{testGPUResourceName: resource.MustParse("1")}},
 					ReadinessProbe: servingReadinessProbe(),
 				},
 			},
@@ -387,7 +389,7 @@ func TestReconcileModelServingUsesReadyCPUWhenAcceleratorIsUnschedulable(t *test
 		Labels: modelServingProfileSelector(runtimeResource, testServingGPUProfile),
 	}, Status: corev1.PodStatus{Conditions: []corev1.PodCondition{{
 		Type: corev1.PodScheduled, Status: corev1.ConditionFalse,
-		Reason: "Unschedulable", Message: "0/3 nodes have an available vendor.example/gpu device",
+		Reason: "Unschedulable", Message: "0/3 nodes have an available " + testGPUResourceName + " device",
 	}}}}
 	cpuPod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{
 		Name: "cpu-ready", Namespace: runtimeResource.Namespace,
@@ -408,7 +410,7 @@ func TestReconcileModelServingUsesReadyCPUWhenAcceleratorIsUnschedulable(t *test
 	if observation.status == nil || observation.status.ActiveProfile != testServingCPUProfile {
 		t.Fatalf("active profile = %#v, want CPU fallback", observation.status)
 	}
-	if !strings.Contains(observation.status.FallbackReason, "Unschedulable") || !strings.Contains(observation.status.FallbackReason, "vendor.example/gpu") {
+	if !strings.Contains(observation.status.FallbackReason, "Unschedulable") || !strings.Contains(observation.status.FallbackReason, testGPUResourceName) {
 		t.Fatalf("fallback reason did not report the scheduler failure: %q", observation.status.FallbackReason)
 	}
 	if observation.status.Profiles[0].Scheduled {
@@ -450,7 +452,7 @@ func TestReconcileModelServingSwitchesToReadyAccelerator(t *testing.T) {
 		Profiles: []runtimev1alpha1.ModelServingProfileSpec{
 			{
 				Name: testServingGPUProfile, Kind: runtimev1alpha1.ServingProfileGPU,
-				Container: corev1.Container{Name: modelServingServerValue, Image: testServingImage, ReadinessProbe: servingReadinessProbe(), Resources: corev1.ResourceRequirements{Limits: corev1.ResourceList{"vendor.example/gpu": resource.MustParse("1")}}},
+				Container: corev1.Container{Name: modelServingServerValue, Image: testServingImage, ReadinessProbe: servingReadinessProbe(), Resources: corev1.ResourceRequirements{Limits: corev1.ResourceList{testGPUResourceName: resource.MustParse("1")}}},
 			},
 			{
 				Name: testServingCPUProfile, Kind: runtimev1alpha1.ServingProfileCPU,
@@ -494,7 +496,7 @@ func TestReconcileModelServingPreservesCPUFallbackOnUnownedAcceleratorCollision(
 		Profiles: []runtimev1alpha1.ModelServingProfileSpec{
 			{Name: testServingGPUProfile, Kind: runtimev1alpha1.ServingProfileGPU,
 				Container: corev1.Container{Name: modelServingServerValue, Image: testServingImage, ReadinessProbe: servingReadinessProbe(),
-					Resources: corev1.ResourceRequirements{Limits: corev1.ResourceList{"vendor.example/gpu": resource.MustParse("1")}}}},
+					Resources: corev1.ResourceRequirements{Limits: corev1.ResourceList{testGPUResourceName: resource.MustParse("1")}}}},
 			{Name: testServingCPUProfile, Kind: runtimev1alpha1.ServingProfileCPU,
 				Container: corev1.Container{Name: modelServingServerValue, Image: testServingImage, ReadinessProbe: servingReadinessProbe()}},
 		},
@@ -541,7 +543,7 @@ func setRuntimeOwner(object metav1.Object, runtimeResource *runtimev1alpha1.Trus
 	controller := true
 	object.SetOwnerReferences([]metav1.OwnerReference{{
 		APIVersion: runtimev1alpha1.GroupVersion.String(),
-		Kind:       "TrussiumRuntime", Name: runtimeResource.Name, UID: runtimeResource.UID,
+		Kind:       testRuntimeKind, Name: runtimeResource.Name, UID: runtimeResource.UID,
 		Controller: &controller,
 	}})
 }
