@@ -222,6 +222,49 @@ func TestModelServingDeploymentReadyRequiresCurrentGeneration(t *testing.T) {
 	}
 }
 
+func TestModelServingDeploymentReadyRequiresAvailableReplicas(t *testing.T) {
+	t.Parallel()
+	deployment := buildModelServingDeployment(newTestRuntime(), runtimev1alpha1.ModelServingProfileSpec{
+		Name: testServingCPUProfile, Kind: runtimev1alpha1.ServingProfileCPU,
+	}, 1)
+	markDeploymentReady(deployment)
+	deployment.Status.AvailableReplicas = 0
+	if modelServingDeploymentReady(deployment) {
+		t.Fatal("Deployment with no available replicas must not be considered ready")
+	}
+}
+
+func TestModelServingServiceEndpointUsesClusterDomainIndependentDNS(t *testing.T) {
+	t.Parallel()
+	for _, providerType := range []runtimev1alpha1.ProviderType{
+		runtimev1alpha1.ProviderTypeOpenAI,
+		runtimev1alpha1.ProviderTypeOllama,
+	} {
+		runtimeResource := newTestRuntime()
+		runtimeResource.Spec.Provider.Type = providerType
+		runtimeResource.Spec.ModelServing = &runtimev1alpha1.ModelServingSpec{Profiles: []runtimev1alpha1.ModelServingProfileSpec{{Port: 8123}}}
+		got := modelServingServiceEndpoint(runtimeResource)
+		want := "http://" + modelServingServiceName(runtimeResource) + "." + runtimeResource.Namespace + ".svc:8123/v1"
+		if got != want {
+			t.Errorf("endpoint for %s = %q, want %q", providerType, got, want)
+		}
+	}
+}
+
+func TestControlledByRuntimeRequiresMatchingUID(t *testing.T) {
+	t.Parallel()
+	runtimeResource := newTestRuntime()
+	runtimeResource.UID = types.UID("runtime-uid")
+	controller := true
+	deployment := &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{OwnerReferences: []metav1.OwnerReference{{
+		APIVersion: runtimev1alpha1.GroupVersion.String(), Kind: "TrussiumRuntime", Name: runtimeResource.Name,
+		UID: types.UID("old-runtime-uid"), Controller: &controller,
+	}}}}
+	if controlledByRuntime(deployment, runtimeResource) {
+		t.Fatal("resource owned by an older Runtime UID must not be treated as owned by this Runtime")
+	}
+}
+
 func TestModelServingReadyConditionReportsCPUFallback(t *testing.T) {
 	t.Parallel()
 	status := &runtimev1alpha1.TrussiumRuntimeStatus{}
@@ -336,6 +379,8 @@ func TestReconcileModelServingUsesReadyCPUWhenAcceleratorIsUnschedulable(t *test
 	}
 	gpuDeployment := buildModelServingDeployment(runtimeResource, runtimeResource.Spec.ModelServing.Profiles[0], 1)
 	cpuDeployment := buildModelServingDeployment(runtimeResource, runtimeResource.Spec.ModelServing.Profiles[1], 1)
+	setRuntimeOwner(gpuDeployment, runtimeResource)
+	setRuntimeOwner(cpuDeployment, runtimeResource)
 	markDeploymentReady(cpuDeployment)
 	gpuPod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{
 		Name: "gpu-pending", Namespace: runtimeResource.Namespace,
@@ -415,6 +460,8 @@ func TestReconcileModelServingSwitchesToReadyAccelerator(t *testing.T) {
 	}
 	gpuDeployment := buildModelServingDeployment(runtimeResource, runtimeResource.Spec.ModelServing.Profiles[0], 1)
 	cpuDeployment := buildModelServingDeployment(runtimeResource, runtimeResource.Spec.ModelServing.Profiles[1], 1)
+	setRuntimeOwner(gpuDeployment, runtimeResource)
+	setRuntimeOwner(cpuDeployment, runtimeResource)
 	markDeploymentReady(gpuDeployment)
 	markDeploymentReady(cpuDeployment)
 	fakeClient := fake.NewClientBuilder().
@@ -436,10 +483,65 @@ func TestReconcileModelServingSwitchesToReadyAccelerator(t *testing.T) {
 	}
 }
 
+func TestReconcileModelServingPreservesCPUFallbackOnUnownedAcceleratorCollision(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	scheme := newTestScheme(t)
+	runtimeResource := newTestRuntime()
+	runtimeResource.UID = types.UID("serving-runtime-uid")
+	runtimeResource.Spec.ModelServing = &runtimev1alpha1.ModelServingSpec{
+		Mode: runtimev1alpha1.ServingModeAuto, FallbackEnabled: true,
+		Profiles: []runtimev1alpha1.ModelServingProfileSpec{
+			{Name: testServingGPUProfile, Kind: runtimev1alpha1.ServingProfileGPU,
+				Container: corev1.Container{Name: modelServingServerValue, Image: testServingImage, ReadinessProbe: servingReadinessProbe(),
+					Resources: corev1.ResourceRequirements{Limits: corev1.ResourceList{"vendor.example/gpu": resource.MustParse("1")}}}},
+			{Name: testServingCPUProfile, Kind: runtimev1alpha1.ServingProfileCPU,
+				Container: corev1.Container{Name: modelServingServerValue, Image: testServingImage, ReadinessProbe: servingReadinessProbe()}},
+		},
+	}
+	gpuDeployment := buildModelServingDeployment(runtimeResource, runtimeResource.Spec.ModelServing.Profiles[0], 1)
+	cpuDeployment := buildModelServingDeployment(runtimeResource, runtimeResource.Spec.ModelServing.Profiles[1], 1)
+	markDeploymentReady(cpuDeployment)
+	setRuntimeOwner(cpuDeployment, runtimeResource)
+	cpuPod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{
+		Name: "cpu-ready", Namespace: runtimeResource.Namespace,
+		Labels: modelServingProfileSelector(runtimeResource, testServingCPUProfile),
+	}, Spec: corev1.PodSpec{NodeName: "cpu-node"}}
+	fakeClient := fake.NewClientBuilder().WithScheme(scheme).
+		WithStatusSubresource(&appsv1.Deployment{}).
+		WithObjects(runtimeResource, gpuDeployment, cpuDeployment, cpuPod).Build()
+	reconciler := TrussiumRuntimeReconciler{Client: fakeClient, Scheme: scheme}
+
+	observation, err := reconciler.reconcileModelServingResources(ctx, runtimeResource)
+	if err != nil {
+		t.Fatalf("reconcile model-serving profiles: %v", err)
+	}
+	if observation.status.ActiveProfile != testServingCPUProfile {
+		t.Fatalf("active profile = %q, want CPU fallback", observation.status.ActiveProfile)
+	}
+	if observation.status.Profiles[0].Reason != "ResourceOwnershipConflict" {
+		t.Fatalf("GPU profile reason = %q, want ResourceOwnershipConflict", observation.status.Profiles[0].Reason)
+	}
+	var preserved appsv1.Deployment
+	if err := fakeClient.Get(ctx, client.ObjectKeyFromObject(gpuDeployment), &preserved); err != nil {
+		t.Fatalf("unowned colliding Deployment was removed: %v", err)
+	}
+}
+
 func markDeploymentReady(deployment *appsv1.Deployment) {
 	wanted := int32(1)
 	deployment.Generation = 1
 	deployment.Status.ObservedGeneration = 1
 	deployment.Status.UpdatedReplicas = wanted
 	deployment.Status.ReadyReplicas = wanted
+	deployment.Status.AvailableReplicas = wanted
+}
+
+func setRuntimeOwner(object metav1.Object, runtimeResource *runtimev1alpha1.TrussiumRuntime) {
+	controller := true
+	object.SetOwnerReferences([]metav1.OwnerReference{{
+		APIVersion: runtimev1alpha1.GroupVersion.String(),
+		Kind:       "TrussiumRuntime", Name: runtimeResource.Name, UID: runtimeResource.UID,
+		Controller: &controller,
+	}})
 }

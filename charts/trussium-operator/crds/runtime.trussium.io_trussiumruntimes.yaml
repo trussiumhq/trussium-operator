@@ -5279,14 +5279,14 @@ spec:
                 type: object
                 x-kubernetes-validations:
                 - message: fallbackEnabled requires a CPU profile
-                  rule: '!self.fallbackEnabled || self.profiles.exists(p, p.kind ==
-                    ''cpu'')'
+                  rule: '!has(self.fallbackEnabled) || !self.fallbackEnabled || self.profiles.exists(p,
+                    p.kind == ''cpu'')'
                 - message: mode cpu requires a CPU profile
                   rule: self.mode != 'cpu' || self.profiles.exists(p, p.kind == 'cpu')
                 - message: mode accelerator requires profile to name a GPU or TPU
                     profile
-                  rule: self.mode != 'accelerator' || self.profiles.exists(p, p.name
-                    == self.profile && p.kind != 'cpu')
+                  rule: self.mode != 'accelerator' || (has(self.profile) && self.profiles.exists(p,
+                    p.name == self.profile && p.kind != 'cpu'))
                 - message: profile names must be unique
                   rule: self.profiles.all(p, self.profiles.filter(q, q.name == p.name).size()
                     == 1)

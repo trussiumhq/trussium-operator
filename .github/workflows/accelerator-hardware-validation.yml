@@ -162,7 +162,7 @@ jobs:
           touch "$OPERATOR_INSTALL_MARKER"
           make install IMG="$IMG"
           make deploy IMG="$IMG"
-          kubectl rollout status deployment/controller-manager -n system --timeout=5m
+          kubectl rollout status deployment/trussium-operator-controller-manager -n trussium-operator-system --timeout=5m
 
       - name: Apply and verify real hardware serving
         env:

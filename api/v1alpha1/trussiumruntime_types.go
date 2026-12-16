@@ -355,9 +355,9 @@ type ModelServingProfileSpec struct {
 
 // ModelServingSpec configures independently scheduled, backend-specific
 // serving workloads behind one stable Service endpoint.
-// +kubebuilder:validation:XValidation:rule="!self.fallbackEnabled || self.profiles.exists(p, p.kind == 'cpu')",message="fallbackEnabled requires a CPU profile"
+// +kubebuilder:validation:XValidation:rule="!has(self.fallbackEnabled) || !self.fallbackEnabled || self.profiles.exists(p, p.kind == 'cpu')",message="fallbackEnabled requires a CPU profile"
 // +kubebuilder:validation:XValidation:rule="self.mode != 'cpu' || self.profiles.exists(p, p.kind == 'cpu')",message="mode cpu requires a CPU profile"
-// +kubebuilder:validation:XValidation:rule="self.mode != 'accelerator' || self.profiles.exists(p, p.name == self.profile && p.kind != 'cpu')",message="mode accelerator requires profile to name a GPU or TPU profile"
+// +kubebuilder:validation:XValidation:rule="self.mode != 'accelerator' || (has(self.profile) && self.profiles.exists(p, p.name == self.profile && p.kind != 'cpu'))",message="mode accelerator requires profile to name a GPU or TPU profile"
 // +kubebuilder:validation:XValidation:rule="self.profiles.all(p, self.profiles.filter(q, q.name == p.name).size() == 1)",message="profile names must be unique"
 // +kubebuilder:validation:XValidation:rule="self.profiles.all(p, size(p.container.image) > 0)",message="each serving profile requires a container image"
 type ModelServingSpec struct {

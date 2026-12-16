@@ -83,12 +83,22 @@ func (r *TrussiumRuntimeReconciler) reconcileModelServingResources(
 		current := &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{
 			Name: deployment.Name, Namespace: deployment.Namespace,
 		}}
+		if err := r.ensureModelServingOwner(ctx, runtimeResource, current); err != nil {
+			profileStatuses = append(profileStatuses, runtimev1alpha1.ModelServingProfileStatus{
+				Name: profile.Name, Kind: profile.Kind, Reason: "ResourceOwnershipConflict", Message: err.Error(),
+			})
+			continue
+		}
 		if _, err := controllerutil.CreateOrUpdate(ctx, r.Client, current, func() error {
 			current.Labels = deployment.Labels
 			current.Spec = deployment.Spec
 			return controllerutil.SetControllerReference(runtimeResource, current, r.Scheme)
 		}); err != nil {
-			return modelServingObservation{}, fmt.Errorf("reconcile serving profile Deployment %s/%s: %w", deployment.Namespace, deployment.Name, err)
+			profileStatuses = append(profileStatuses, runtimev1alpha1.ModelServingProfileStatus{
+				Name: profile.Name, Kind: profile.Kind, Reason: "DeploymentReconciliationFailed",
+				Message: fmt.Sprintf("reconcile serving profile Deployment %s/%s: %v", deployment.Namespace, deployment.Name, err),
+			})
+			continue
 		}
 
 		profileStatus := observeModelServingProfile(ctx, r.Client, runtimeResource, profile, current, desiredReplicas > 0)
@@ -113,6 +123,9 @@ func (r *TrussiumRuntimeReconciler) reconcileModelServingResources(
 	currentService := &corev1.Service{ObjectMeta: metav1.ObjectMeta{
 		Name: desiredService.Name, Namespace: desiredService.Namespace,
 	}}
+	if err := r.ensureModelServingOwner(ctx, runtimeResource, currentService); err != nil {
+		return modelServingObservation{}, err
+	}
 	if _, err := controllerutil.CreateOrUpdate(ctx, r.Client, currentService, func() error {
 		currentService.Labels = desiredService.Labels
 		currentService.Spec.Type = desiredService.Spec.Type
@@ -268,7 +281,8 @@ func modelServingDeploymentReady(deployment *appsv1.Deployment) bool {
 	wanted := *deployment.Spec.Replicas
 	return deployment.Status.ObservedGeneration >= deployment.Generation &&
 		deployment.Status.UpdatedReplicas >= wanted &&
-		deployment.Status.ReadyReplicas >= wanted
+		deployment.Status.ReadyReplicas >= wanted &&
+		deployment.Status.AvailableReplicas >= wanted
 }
 
 func profileUnavailableMessage(statuses []runtimev1alpha1.ModelServingProfileStatus, profileName string) string {
@@ -286,11 +300,28 @@ func modelServingServiceEndpoint(runtimeResource *runtimev1alpha1.TrussiumRuntim
 	if runtimeResource.Spec.ModelServing != nil && len(runtimeResource.Spec.ModelServing.Profiles) > 0 {
 		port = modelServingProfilePort(runtimeResource.Spec.ModelServing.Profiles[0])
 	}
-	endpoint := fmt.Sprintf("http://%s.%s.svc.cluster.local:%d", service, runtimeResource.Namespace, port)
-	if runtimeResource.Spec.Provider.Type == runtimev1alpha1.ProviderTypeOpenAI {
-		return endpoint + "/v1"
+	return fmt.Sprintf("http://%s.%s.svc:%d/v1", service, runtimeResource.Namespace, port)
+}
+
+func (r *TrussiumRuntimeReconciler) ensureModelServingOwner(
+	ctx context.Context,
+	runtimeResource *runtimev1alpha1.TrussiumRuntime,
+	object client.Object,
+) error {
+	key := client.ObjectKeyFromObject(object)
+	if err := r.Get(ctx, key, object); err != nil {
+		if apierrors.IsNotFound(err) {
+			return nil
+		}
+		return fmt.Errorf("check model-serving resource ownership for %s/%s: %w", key.Namespace, key.Name, err)
 	}
-	return endpoint
+	for _, owner := range object.GetOwnerReferences() {
+		if owner.Controller != nil && *owner.Controller && owner.UID == runtimeResource.UID &&
+			owner.APIVersion == runtimev1alpha1.GroupVersion.String() && owner.Kind == "TrussiumRuntime" {
+			return nil
+		}
+	}
+	return fmt.Errorf("model-serving resource %s/%s already exists and is not controlled by TrussiumRuntime %s/%s", key.Namespace, key.Name, runtimeResource.Namespace, runtimeResource.Name)
 }
 
 func (r *TrussiumRuntimeReconciler) deleteRemovedModelServingProfiles(
@@ -307,6 +338,9 @@ func (r *TrussiumRuntimeReconciler) deleteRemovedModelServingProfiles(
 	}
 	for index := range deployments.Items {
 		deployment := &deployments.Items[index]
+		if !controlledByRuntime(deployment, runtimeResource) {
+			continue
+		}
 		profileName := deployment.Labels[modelServingProfileLabel]
 		if _, ok := desiredNames[profileName]; ok {
 			continue
@@ -316,6 +350,16 @@ func (r *TrussiumRuntimeReconciler) deleteRemovedModelServingProfiles(
 		}
 	}
 	return nil
+}
+
+func controlledByRuntime(object metav1.Object, runtimeResource *runtimev1alpha1.TrussiumRuntime) bool {
+	for _, owner := range object.GetOwnerReferences() {
+		if owner.Controller != nil && *owner.Controller && owner.UID == runtimeResource.UID &&
+			owner.APIVersion == runtimev1alpha1.GroupVersion.String() && owner.Kind == "TrussiumRuntime" {
+			return true
+		}
+	}
+	return false
 }
 
 func (r *TrussiumRuntimeReconciler) deleteModelServingResources(
@@ -328,6 +372,11 @@ func (r *TrussiumRuntimeReconciler) deleteModelServingResources(
 	service := &corev1.Service{ObjectMeta: metav1.ObjectMeta{
 		Name: modelServingServiceName(runtimeResource), Namespace: runtimeResource.Namespace,
 	}}
+	if err := r.Get(ctx, client.ObjectKeyFromObject(service), service); err == nil && !controlledByRuntime(service, runtimeResource) {
+		return fmt.Errorf("refusing to delete model-serving Service %s/%s because it is not controlled by TrussiumRuntime %s/%s", service.Namespace, service.Name, runtimeResource.Namespace, runtimeResource.Name)
+	} else if err != nil && !apierrors.IsNotFound(err) {
+		return fmt.Errorf("check model-serving Service ownership %s/%s: %w", service.Namespace, service.Name, err)
+	}
 	if err := r.Delete(ctx, service); err != nil && !apierrors.IsNotFound(err) {
 		return fmt.Errorf("delete model-serving Service %s/%s: %w", service.Namespace, service.Name, err)
 	}
