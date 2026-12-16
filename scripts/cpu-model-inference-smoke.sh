@@ -52,7 +52,7 @@ apiVersion: runtime.trussium.io/v1alpha1
 kind: TrussiumRuntime
 metadata: {name: llama-smoke}
 spec:
-  image: {repository: ghcr.io/trussiumhq/trussium, tag: "v1.41.0", pullPolicy: IfNotPresent}
+  image: {repository: ghcr.io/trussiumhq/trussium, tag: "1.41.0", pullPolicy: IfNotPresent}
   replicas: 1
   provider:
     type: ollama
