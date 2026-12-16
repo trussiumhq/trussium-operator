@@ -220,9 +220,11 @@ matching hardware environments.
 
 ### CPU open model inference smoke
 
-`.github/workflows/cpu-model-inference.yml` runs manually or weekly on a
-GitHub-hosted Ubuntu runner. It creates a disposable Kind cluster, installs the
-operator chart, deploys CPU-only Ollama, pulls `llama3.2:1b`, and creates a
+`.github/workflows/cpu-model-inference.yml` runs for pull requests that change the
+serving workflow, smoke script, operator API/controllers/configuration, or chart.
+It also runs manually and weekly on a GitHub-hosted Ubuntu runner. Each run
+creates a disposable Kind cluster, installs the operator chart, deploys CPU-only
+Ollama, pulls `llama3.2:1b`, and creates a
 `TrussiumRuntime` configured for that Ollama endpoint. It waits for the
 operator-managed runtime to become Ready, posts a short chat prompt through the
 runtime Service, and fails if the assistant response is empty. It uses no
