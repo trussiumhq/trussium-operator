@@ -1,6 +1,14 @@
 name: CPU model inference smoke
 
 on:
+  pull_request:
+    paths:
+      - '.github/workflows/cpu-model-inference.yml'
+      - 'scripts/cpu-model-inference-smoke.sh'
+      - 'api/**'
+      - 'controllers/**'
+      - 'config/**'
+      - 'charts/trussium-operator/**'
   workflow_dispatch:
   schedule:
     - cron: '17 5 * * 1'
