@@ -372,7 +372,7 @@ func newTestRuntime() *runtimev1alpha1.TrussiumRuntime {
 	return &runtimev1alpha1.TrussiumRuntime{
 		TypeMeta: metav1.TypeMeta{
 			APIVersion: runtimev1alpha1.GroupVersion.String(),
-			Kind:       "TrussiumRuntime",
+			Kind:       testRuntimeKind,
 		},
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      defaultRuntimeEnvironment,

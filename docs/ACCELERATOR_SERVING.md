@@ -19,6 +19,14 @@ and the installed device integration perform actual allocation. The operator
 does not install drivers, device plugins, DRA drivers, KServe, or model-serving
 software, and it does not infer model/device compatibility.
 
+The managed endpoint uses Kubernetes Service DNS within the same cluster and
+targets the OpenAI-compatible `/v1` API path for both supported provider
+adapters. Pin the model-server image and verify that its API protocol matches
+the Runtime adapter. For cross-cluster model servers, use
+`spec.provider.baseURL` with an externally reachable address instead of
+operator-managed profiles. Resources with colliding names that are not owned
+by the `TrussiumRuntime` are reported as ownership conflicts and are preserved.
+
 CPU is the default mode. `accelerator` pins a named GPU/TPU profile. `auto`
 selects the first accelerator profile and can use a separately scheduled CPU
 profile only when `fallbackEnabled` is true. The CPU server must be able to load
@@ -176,10 +184,12 @@ resource names and node configuration are not portable, so the repository does
 not ship a fabricated universal GPU or TPU manifest. Dispatch the workflow with
 the exact manifest and runtime/profile names, an in-container device visibility
 command (for example `nvidia-smi -L` for a compatible NVIDIA image), and an
-inference command that sends a real request to the loaded model through
-`$SERVING_URL` (for example `curl --fail "$SERVING_URL/v1/models"`). The
-context name and API server are read from the protected GitHub Environment, not
-selected in the dispatch form.
+inference command that sends a real generation request to the loaded model
+through `$SERVING_URL` and fails unless the response contains generated
+content. A `/v1/models` request only proves model discovery and is not an
+inference check. Ensure the command's API path matches the selected server
+image and pinned version. The context name and API server are read from the
+protected GitHub Environment, not selected in the dispatch form.
 The test namespace must not already exist; the workflow creates it and only
 deletes it if that run created it.
 
