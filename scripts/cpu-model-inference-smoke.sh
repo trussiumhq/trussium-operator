@@ -74,8 +74,16 @@ if [[ "$ready" != true ]]; then
   echo "Trussium Runtime readiness endpoint did not become ready within 2 minutes" >&2
   exit 1
 fi
-response=$(curl --fail --silent --show-error http://127.0.0.1:19000/v1/chat/completions \
+response_file="$RUNNER_TEMP/trussium-chat-response.json"
+status=$(curl --silent --show-error --output "$response_file" --write-out '%{http_code}' \
+  http://127.0.0.1:19000/v1/chat/completions \
   -H 'content-type: application/json' \
   --max-time 180 \
-  -d '{"model":"llama3.2:1b","messages":[{"role":"user","content":"Say hello in one short sentence."}],"max_tokens":64,"temperature":0}')
+  -d "{\"model\":\"${model}\",\"messages\":[{\"role\":\"user\",\"content\":\"Say hello in one short sentence.\"}]}")
+if [[ ! "$status" =~ ^2[0-9][0-9]$ ]]; then
+  echo "Trussium Runtime chat completion returned HTTP $status" >&2
+  cat "$response_file" >&2
+  exit 1
+fi
+response=$(cat "$response_file")
 python3 -c 'import json,sys; x=json.load(sys.stdin); text=x["choices"][0]["message"]["content"].strip(); assert len(text) >= 2, "assistant response was empty or too short"; print("CPU model inference passed:", text)' <<<"$response"
