@@ -14,3 +14,11 @@ using Prometheus Operator.
 `result` is either `success` or `error`. Metrics intentionally exclude resource
 name, namespace, image, Secret, and error-message labels to keep cardinality
 bounded and avoid exposing sensitive operational details.
+
+Model-serving profile scheduling/readiness and fallback selection are
+currently available through `TrussiumRuntime` status, not Prometheus metrics.
+The operator does not currently export model-load duration, request latency,
+queue time, active serving requests, accelerator utilization, token usage, or
+correlated serving traces. Collect serving and device metrics from the model
+server/runtime and its device exporter. Do not interpret reconciliation
+metrics as evidence of inference health or GPU/TPU utilization.

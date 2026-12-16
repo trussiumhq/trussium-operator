@@ -109,13 +109,15 @@ operator and another controller to manage the same model-server workload.
 ## Observability contract
 
 Keep model-serving health, accelerator allocation, hardware utilization, and
-token accounting as separate signals. The operator reports per-profile
-scheduling/readiness and fallback selection. Prometheus/device exporters and
-serving runtimes supply utilization and request telemetry. Token usage belongs
-to the inference runtime/provider response; Kubernetes scheduling cannot
-observe token counts:
+token accounting as separate signals. The operator records per-profile
+scheduling/readiness and fallback selection in `TrussiumRuntime` status; it does
+not currently export those profile signals as Prometheus metrics or correlated
+OpenTelemetry spans. Prometheus/device exporters and serving runtimes supply
+utilization and request telemetry. Token usage belongs to the inference
+runtime/provider response; Kubernetes scheduling cannot observe token counts:
 
-- Report profile selection, readiness, model-load duration, fallback reason,
+- Future operator observability work should report profile selection, readiness,
+  model-load duration, fallback reason,
   request latency, queue time, errors, and active requests through bounded
   Prometheus metrics and structured status/events.
 - Continue OpenTelemetry traces through W3C Trace Context when the backend
