@@ -28,13 +28,17 @@ operator-managed profiles. Resources with colliding names that are not owned
 by the `TrussiumRuntime` are reported as ownership conflicts and are preserved.
 
 CPU is the default mode. `accelerator` pins a named GPU/TPU profile. `auto`
-selects the first accelerator profile and can use a separately scheduled CPU
-profile only when `fallbackEnabled` is true. The CPU server must be able to load
-the same model. A profile is routed only after its Deployment has observed the
-current generation and all replicas are updated and ready. Its readiness probe
-must report model-loaded readiness, not merely an open HTTP socket. Per-profile
-status reports scheduling/readiness and failure reasons; `ModelServingReady`
-reports whether the stable endpoint has an active profile.
+selects the first non-CPU profile in the configured `profiles` list; it does not
+discover available hardware or choose a profile based on device presence. The
+Kubernetes scheduler and installed device integration decide whether that
+profile can be placed. If the selected profile is unavailable, the operator can
+route to a separately scheduled CPU profile only when `fallbackEnabled` is
+true. The CPU server must be able to load the same model. A profile is routed
+only after its Deployment has observed the current generation and all replicas
+are updated and ready. Its readiness probe must report model-loaded readiness,
+not merely an open HTTP socket. Per-profile status reports scheduling/readiness
+and failure reasons; `ModelServingReady` reports whether the stable endpoint has
+an active profile.
 
 Example profile configuration:
 
@@ -110,16 +114,22 @@ operator and another controller to manage the same model-server workload.
 
 Keep model-serving health, accelerator allocation, hardware utilization, and
 token accounting as separate signals. The operator records per-profile
-scheduling/readiness and fallback selection in `TrussiumRuntime` status; it does
-not currently export those profile signals as Prometheus metrics or correlated
-OpenTelemetry spans. Prometheus/device exporters and serving runtimes supply
-utilization and request telemetry. Token usage belongs to the inference
+scheduling/readiness and fallback selection in `TrussiumRuntime` status. It also
+exports the bounded
+`trussium_operator_model_serving_profile_transitions_total` Prometheus counter
+when a profile changes between unready, ready, active, or removed states; see
+the [controller metrics contract](METRICS.md). This is a transition counter,
+not a gauge of current profile state, scheduler placement, inference health, or
+device utilization. The operator does not currently export correlated
+OpenTelemetry serving spans. Prometheus/device exporters and serving runtimes
+supply utilization and request telemetry. Token usage belongs to the inference
 runtime/provider response; Kubernetes scheduling cannot observe token counts:
 
-- Future operator observability work should report profile selection, readiness,
-  model-load duration, fallback reason,
-  request latency, queue time, errors, and active requests through bounded
-  Prometheus metrics and structured status/events.
+- Future operator observability work may add bounded metrics or structured
+  status/events for profile selection, readiness, model-load duration, and
+  fallback reason. Request latency, queue time, errors, and active requests
+  should come from the serving runtime unless the operator has a trustworthy
+  source for them.
 - Continue OpenTelemetry traces through W3C Trace Context when the backend
   supports it. Add profile-selection, fallback, model-load, and serving-failure
   events without recording prompts, responses, credentials, or raw tenant IDs.
