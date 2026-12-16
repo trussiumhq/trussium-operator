@@ -203,7 +203,8 @@ CPU profile, the workflow logs the observed scheduling/readiness reason and
 checks inference through the stable Service routed to that separately
 scheduled CPU Deployment. The hardware verification still fails: CPU fallback
 confirms availability, not GPU/TPU allocation. Review the job summary and
-uploaded action logs before calling a backend/hardware combination verified.
+workflow logs before calling a backend/hardware combination verified. Record
+successful live runs using the [accelerator validation record](HARDWARE_VALIDATION.md).
 GPU and TPU checks are run as separate workflow dispatches against their
 matching hardware environments.
 
