@@ -184,6 +184,7 @@ func (r *TrussiumRuntimeReconciler) Reconcile(
 	}
 
 	if statusUpdated {
+		recordModelServingProfileTransitions(previousStatus.ModelServing, runtimeResource.Status.ModelServing)
 		r.recordStatusTransitionEvents(
 			&runtimeResource,
 			previousStatus,
