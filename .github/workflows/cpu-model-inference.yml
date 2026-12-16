@@ -1,0 +1,63 @@
+name: CPU model inference smoke
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/cpu-model-inference.yml'
+      - 'scripts/cpu-model-inference-smoke.sh'
+      - 'api/**'
+      - 'controllers/**'
+      - 'config/**'
+      - 'charts/trussium-operator/**'
+  workflow_dispatch:
+  schedule:
+    - cron: '17 5 * * 1'
+
+permissions: {}
+
+concurrency:
+  group: cpu-model-inference
+  cancel-in-progress: true
+
+jobs:
+  llama-inference:
+    name: Ollama CPU / Llama 3.2 1B
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+      - uses: azure/setup-helm@v5
+      - uses: helm/kind-action@v1
+        with:
+          cluster_name: trussium-cpu-inference
+      - name: Build and load operator image
+        run: |
+          docker build -t trussium-operator:cpu-smoke .
+          kind load docker-image trussium-operator:cpu-smoke --name trussium-cpu-inference
+      - name: Install operator chart
+        run: |
+          helm install trussium-operator charts/trussium-operator \
+            --namespace trussium-system --create-namespace \
+            --set image.repository=trussium-operator \
+            --set image.tag=cpu-smoke --set image.pullPolicy=IfNotPresent \
+            --wait --timeout=3m
+      - name: Run real Llama inference through Trussium Runtime
+        timeout-minutes: 20
+        run: scripts/cpu-model-inference-smoke.sh
+      - name: Collect diagnostics
+        if: failure()
+        run: |
+          kubectl get all -A -o wide || true
+          kubectl get trussiumruntimes -A -o yaml || true
+          kubectl get events -A --sort-by=.lastTimestamp || true
+          kubectl logs -n ollama deployment/ollama --all-containers=true --tail=200 || true
+          kubectl logs -n ollama pod/model-pull --all-containers=true --tail=200 || true
+          kubectl logs -n trussium-cpu-smoke deployment/llama-smoke --all-containers=true --tail=200 || true
+          kubectl logs -n trussium-system deployment/trussium-operator-trussium-operator --all-containers=true --tail=200 || true
