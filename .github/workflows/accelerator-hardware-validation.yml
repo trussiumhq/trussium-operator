@@ -114,12 +114,12 @@ jobs:
         uses: docker/setup-buildx-action@v4
 
       - name: Set up Go for installing the candidate operator
-        uses: actions/setup-go@v7
+        uses: actions/setup-go@v7.1.0
         with:
           go-version-file: go.mod
 
       - name: Set up kubectl
-        uses: azure/setup-kubectl@v4
+        uses: azure/setup-kubectl@v5
         with:
           version: latest
 
