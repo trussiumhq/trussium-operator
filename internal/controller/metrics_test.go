@@ -37,8 +37,9 @@ func TestModelServingProfileTransitionsUseBoundedLabels(t *testing.T) {
 	defer modelServingProfileTransitionsTotal.Reset()
 
 	kind := runtimev1alpha1.ServingProfileGPU
-	unready := &runtimev1alpha1.ModelServingStatus{Profiles: []runtimev1alpha1.ModelServingProfileStatus{{Name: "gpu-a", Kind: kind}}}
-	ready := &runtimev1alpha1.ModelServingStatus{ActiveProfile: "gpu-a", Profiles: []runtimev1alpha1.ModelServingProfileStatus{{Name: "gpu-a", Kind: kind, Ready: true}}}
+	profileName := "gpu-a"
+	unready := &runtimev1alpha1.ModelServingStatus{Profiles: []runtimev1alpha1.ModelServingProfileStatus{{Name: profileName, Kind: kind}}}
+	ready := &runtimev1alpha1.ModelServingStatus{ActiveProfile: profileName, Profiles: []runtimev1alpha1.ModelServingProfileStatus{{Name: profileName, Kind: kind, Ready: true}}}
 	recordModelServingProfileTransitions(nil, unready)
 	recordModelServingProfileTransitions(unready, ready)
 	recordModelServingProfileTransitions(ready, ready)

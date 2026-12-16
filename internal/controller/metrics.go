@@ -16,6 +16,8 @@ import (
 	ctrlmetrics "sigs.k8s.io/controller-runtime/pkg/metrics"
 )
 
+const operatorMetricsNamespace = "trussium_operator"
+
 func recordModelServingProfileTransitions(previous, current *runtimev1alpha1.ModelServingStatus) {
 	previousStates := modelServingProfileStates(previous)
 	currentStates := modelServingProfileStates(current)
@@ -68,7 +70,7 @@ func servingProfileMetricKind(kind runtimev1alpha1.ServingProfileKind) string {
 var (
 	runtimeReconciliationsTotal = prometheus.NewCounterVec(
 		prometheus.CounterOpts{
-			Namespace: "trussium_operator",
+			Namespace: operatorMetricsNamespace,
 			Name:      "runtime_reconciliations_total",
 			Help:      "Total TrussiumRuntime reconciliation attempts by result.",
 		},
@@ -76,7 +78,7 @@ var (
 	)
 	runtimeReconciliationDurationSeconds = prometheus.NewHistogramVec(
 		prometheus.HistogramOpts{
-			Namespace: "trussium_operator",
+			Namespace: operatorMetricsNamespace,
 			Name:      "runtime_reconciliation_duration_seconds",
 			Help:      "TrussiumRuntime reconciliation duration in seconds by result.",
 		},
@@ -84,7 +86,7 @@ var (
 	)
 	modelServingProfileTransitionsTotal = prometheus.NewCounterVec(
 		prometheus.CounterOpts{
-			Namespace: "trussium_operator",
+			Namespace: operatorMetricsNamespace,
 			Name:      "model_serving_profile_transitions_total",
 			Help:      "Observed model-serving profile readiness and selection transitions.",
 		},
