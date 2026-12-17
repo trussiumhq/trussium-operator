@@ -40,6 +40,7 @@ const (
 	testTrussiumRuntimeName   = "demo"
 	testDefaultNamespace      = "default"
 	testNodeApprovalSecretRef = "node-approval"
+	testSecretKey             = "secret"
 )
 
 func TestBuildMCPSandboxResources(t *testing.T) {
@@ -95,7 +96,7 @@ func TestReconcileMCPSandboxLifecycle(t *testing.T) {
 			MCPSandbox: &runtimev1alpha1.MCPSandboxSpec{Enabled: true,
 				Image: &runtimev1alpha1.RuntimeImageSpec{Repository: mcpSandboxDefaultRepo, Tag: ptr.To("v0.1.2")},
 				ApprovalState: &runtimev1alpha1.MCPSandboxApprovalStateSpec{
-					Enabled: true, SecretRef: &runtimev1alpha1.SecretKeyReference{Name: testNodeApprovalSecretRef, Key: "secret"}, Size: "2Gi",
+					Enabled: true, SecretRef: &runtimev1alpha1.SecretKeyReference{Name: testNodeApprovalSecretRef, Key: testSecretKey}, Size: "2Gi",
 				}},
 		},
 	}
@@ -169,7 +170,7 @@ func TestReconcileMCPSandboxApprovalStateRequiresCompatibleImage(t *testing.T) {
 			Enabled:   true,
 			SecretRef: &runtimev1alpha1.SecretKeyReference{Name: "sandbox-token", Key: "token"},
 			ApprovalState: &runtimev1alpha1.MCPSandboxApprovalStateSpec{
-				Enabled: true, SecretRef: &runtimev1alpha1.SecretKeyReference{Name: testNodeApprovalSecretRef, Key: "secret"},
+				Enabled: true, SecretRef: &runtimev1alpha1.SecretKeyReference{Name: testNodeApprovalSecretRef, Key: testSecretKey},
 			},
 		}},
 	}
@@ -200,7 +201,7 @@ func TestReconcileMCPSandboxApprovalStateExistingClaimMustBeReadWriteOnce(t *tes
 					Enabled: true,
 					Image:   &runtimev1alpha1.RuntimeImageSpec{Repository: mcpSandboxDefaultRepo, Tag: ptr.To("v0.1.2")},
 					ApprovalState: &runtimev1alpha1.MCPSandboxApprovalStateSpec{
-						Enabled: true, SecretRef: &runtimev1alpha1.SecretKeyReference{Name: testNodeApprovalSecretRef, Key: "secret"}, ExistingClaim: "ledger",
+						Enabled: true, SecretRef: &runtimev1alpha1.SecretKeyReference{Name: testNodeApprovalSecretRef, Key: testSecretKey}, ExistingClaim: "ledger",
 					},
 				}},
 			}
