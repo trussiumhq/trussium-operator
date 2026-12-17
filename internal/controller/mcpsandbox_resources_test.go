@@ -29,6 +29,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/utils/ptr"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	runtimev1alpha1 "github.com/trussiumhq/trussium-operator/api/v1alpha1"
@@ -176,5 +177,43 @@ func TestReconcileMCPSandboxApprovalStateRequiresCompatibleImage(t *testing.T) {
 	r := &TrussiumRuntimeReconciler{Client: c, Scheme: scheme}
 	if err := r.reconcileMCPSandbox(context.Background(), rt); err == nil || !strings.Contains(err.Error(), testDefaultNamespace) {
 		t.Fatalf("expected default image compatibility error, got %v", err)
+	}
+}
+
+func TestReconcileMCPSandboxApprovalStateExistingClaimMustBeReadWriteOnce(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		accessMode []corev1.PersistentVolumeAccessMode
+		wantErr    string
+	}{
+		{name: "missing claim", wantErr: "is unavailable"},
+		{name: "read write many", accessMode: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteMany}, wantErr: "must use only ReadWriteOnce"},
+		{name: "mixed modes", accessMode: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce, corev1.ReadWriteMany}, wantErr: "must use only ReadWriteOnce"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			scheme := runtime.NewScheme()
+			_ = clientgoscheme.AddToScheme(scheme)
+			_ = runtimev1alpha1.AddToScheme(scheme)
+			rt := &runtimev1alpha1.TrussiumRuntime{
+				ObjectMeta: metav1.ObjectMeta{Name: testTrussiumRuntimeName, Namespace: testDefaultNamespace},
+				Spec: runtimev1alpha1.TrussiumRuntimeSpec{MCPSandbox: &runtimev1alpha1.MCPSandboxSpec{
+					Enabled: true,
+					Image:   &runtimev1alpha1.RuntimeImageSpec{Repository: mcpSandboxDefaultRepo, Tag: ptr.To("v0.1.2")},
+					ApprovalState: &runtimev1alpha1.MCPSandboxApprovalStateSpec{
+						Enabled: true, SecretRef: &runtimev1alpha1.SecretKeyReference{Name: testNodeApprovalSecretRef, Key: "secret"}, ExistingClaim: "ledger",
+					},
+				}},
+			}
+			objects := []client.Object{rt}
+			if tc.accessMode != nil {
+				objects = append(objects, &corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{Name: "ledger", Namespace: testDefaultNamespace}, Spec: corev1.PersistentVolumeClaimSpec{AccessModes: tc.accessMode}})
+			}
+			c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(objects...).Build()
+			r := &TrussiumRuntimeReconciler{Client: c, Scheme: scheme}
+			err := r.reconcileMCPSandbox(context.Background(), rt)
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("expected error containing %q, got %v", tc.wantErr, err)
+			}
+		})
 	}
 }

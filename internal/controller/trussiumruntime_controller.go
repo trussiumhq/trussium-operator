@@ -741,8 +741,14 @@ func (r *TrussiumRuntimeReconciler) reconcileMCPSandbox(
 			} else if err != nil {
 				return fmt.Errorf("get MCP sandbox approval-state PVC: %w", err)
 			}
-		} else if err := r.Get(ctx, types.NamespacedName{Name: state.ExistingClaim, Namespace: ns}, &corev1.PersistentVolumeClaim{}); err != nil {
-			return fmt.Errorf("MCP sandbox approval-state PVC %q is unavailable: %w", state.ExistingClaim, err)
+		} else {
+			claim := &corev1.PersistentVolumeClaim{}
+			if err := r.Get(ctx, types.NamespacedName{Name: state.ExistingClaim, Namespace: ns}, claim); err != nil {
+				return fmt.Errorf("MCP sandbox approval-state PVC %q is unavailable: %w", state.ExistingClaim, err)
+			}
+			if len(claim.Spec.AccessModes) != 1 || claim.Spec.AccessModes[0] != corev1.ReadWriteOnce {
+				return fmt.Errorf("MCP sandbox approval-state PVC %q must use only ReadWriteOnce access mode", state.ExistingClaim)
+			}
 		}
 	}
 

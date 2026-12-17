@@ -299,7 +299,11 @@ the operator API) and mounts the state database at
 retained when this feature is disabled so replay protection is not silently
 reset. Plan and perform PVC cleanup explicitly after retiring a node. PVC
 storage settings are applied at creation; use a pre-created claim when storage
-needs cluster-specific provisioning. This configures durable Sandbox permit
+needs cluster-specific provisioning. A pre-created claim must use only
+`ReadWriteOnce` and be dedicated to this Sandbox node; do not share it between
+runtimes or nodes. The operator rejects broader or mixed access modes, but
+Kubernetes cannot detect whether another workload also mounts that claim. This
+configures durable Sandbox permit
 replay state only; it does not provision fleet enrollment, remote access, or
 node-discovery services.
 
