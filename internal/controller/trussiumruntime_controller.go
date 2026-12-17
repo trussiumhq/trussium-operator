@@ -725,8 +725,7 @@ func (r *TrussiumRuntimeReconciler) reconcileMCPSandbox(
 		if spec := runtimeResource.Spec.MCPSandbox; spec.Image == nil || runtimeImage(*spec.Image) == mcpSandboxDefaultRepo+":"+mcpSandboxDefaultTag {
 			return fmt.Errorf("mcpSandbox.image must select a Sandbox release with durable approval-state support; the default %s image does not support it", mcpSandboxDefaultRepo+":"+mcpSandboxDefaultTag)
 		}
-		claimName := state.ExistingClaim
-		if claimName == "" {
+		if state.ExistingClaim == "" {
 			claim, err := buildMCPSandboxApprovalStatePVC(runtimeResource)
 			if err != nil {
 				return err
@@ -739,16 +738,11 @@ func (r *TrussiumRuntimeReconciler) reconcileMCPSandbox(
 						return fmt.Errorf("create MCP sandbox approval-state PVC: %w", err)
 					}
 				}
-				// Do not immediately read through the cache: the just-created claim
-				// may not be visible there yet.
-				claimName = claim.Name
 			} else if err != nil {
 				return fmt.Errorf("get MCP sandbox approval-state PVC: %w", err)
-			} else {
-				claimName = currentClaim.Name
 			}
-		} else if err := r.Get(ctx, types.NamespacedName{Name: claimName, Namespace: ns}, &corev1.PersistentVolumeClaim{}); err != nil {
-			return fmt.Errorf("MCP sandbox approval-state PVC %q is unavailable: %w", claimName, err)
+		} else if err := r.Get(ctx, types.NamespacedName{Name: state.ExistingClaim, Namespace: ns}, &corev1.PersistentVolumeClaim{}); err != nil {
+			return fmt.Errorf("MCP sandbox approval-state PVC %q is unavailable: %w", state.ExistingClaim, err)
 		}
 	}
 

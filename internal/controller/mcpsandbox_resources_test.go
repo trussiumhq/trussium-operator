@@ -34,11 +34,16 @@ import (
 	runtimev1alpha1 "github.com/trussiumhq/trussium-operator/api/v1alpha1"
 )
 
-const testMCPSandboxName = "demo-mcp-sandbox"
+const (
+	testMCPSandboxName        = "demo-mcp-sandbox"
+	testTrussiumRuntimeName   = "demo"
+	testDefaultNamespace      = "default"
+	testNodeApprovalSecretRef = "node-approval"
+)
 
 func TestBuildMCPSandboxResources(t *testing.T) {
 	rt := &runtimev1alpha1.TrussiumRuntime{
-		ObjectMeta: metav1.ObjectMeta{Name: "demo", Namespace: "trussium-system"},
+		ObjectMeta: metav1.ObjectMeta{Name: testTrussiumRuntimeName, Namespace: "trussium-system"},
 		Spec: runtimev1alpha1.TrussiumRuntimeSpec{
 			MCPSandbox: &runtimev1alpha1.MCPSandboxSpec{
 				Enabled:          true,
@@ -84,12 +89,12 @@ func TestReconcileMCPSandboxLifecycle(t *testing.T) {
 	_ = runtimev1alpha1.AddToScheme(scheme)
 
 	rt := &runtimev1alpha1.TrussiumRuntime{
-		ObjectMeta: metav1.ObjectMeta{Name: "demo", Namespace: "default"},
+		ObjectMeta: metav1.ObjectMeta{Name: testTrussiumRuntimeName, Namespace: testDefaultNamespace},
 		Spec: runtimev1alpha1.TrussiumRuntimeSpec{
 			MCPSandbox: &runtimev1alpha1.MCPSandboxSpec{Enabled: true,
 				Image: &runtimev1alpha1.RuntimeImageSpec{Repository: mcpSandboxDefaultRepo, Tag: ptr.To("v0.1.2")},
 				ApprovalState: &runtimev1alpha1.MCPSandboxApprovalStateSpec{
-					Enabled: true, SecretRef: &runtimev1alpha1.SecretKeyReference{Name: "node-approval", Key: "secret"}, Size: "2Gi",
+					Enabled: true, SecretRef: &runtimev1alpha1.SecretKeyReference{Name: testNodeApprovalSecretRef, Key: "secret"}, Size: "2Gi",
 				}},
 		},
 	}
@@ -102,7 +107,7 @@ func TestReconcileMCPSandboxLifecycle(t *testing.T) {
 		t.Fatalf("reconcileMCPSandbox create failed: %v", err)
 	}
 
-	key := types.NamespacedName{Name: testMCPSandboxName, Namespace: "default"}
+	key := types.NamespacedName{Name: testMCPSandboxName, Namespace: testDefaultNamespace}
 	if err := c.Get(ctx, key, &appsv1.Deployment{}); err != nil {
 		t.Fatalf("expected Deployment to exist: %v", err)
 	}
@@ -121,7 +126,7 @@ func TestReconcileMCPSandboxLifecycle(t *testing.T) {
 	}
 	var sawApprovalSecret, sawStatePath bool
 	for _, env := range dep.Spec.Template.Spec.Containers[0].Env {
-		if env.Name == "SANDBOX_FLEET_APPROVAL_SECRET" && env.ValueFrom != nil && env.ValueFrom.SecretKeyRef != nil && env.ValueFrom.SecretKeyRef.Name == "node-approval" {
+		if env.Name == "SANDBOX_FLEET_APPROVAL_SECRET" && env.ValueFrom != nil && env.ValueFrom.SecretKeyRef != nil && env.ValueFrom.SecretKeyRef.Name == testNodeApprovalSecretRef {
 			sawApprovalSecret = true
 		}
 		if env.Name == "SANDBOX_APPROVAL_STATE_PATH" && env.Value == mcpSandboxStatePath {
@@ -132,7 +137,7 @@ func TestReconcileMCPSandboxLifecycle(t *testing.T) {
 		t.Fatalf("approval state configuration missing: secret=%t path=%t", sawApprovalSecret, sawStatePath)
 	}
 	claim := &corev1.PersistentVolumeClaim{}
-	claimKey := types.NamespacedName{Name: mcpSandboxApprovalStateClaimName(rt), Namespace: "default"}
+	claimKey := types.NamespacedName{Name: mcpSandboxApprovalStateClaimName(rt), Namespace: testDefaultNamespace}
 	if err := c.Get(ctx, claimKey, claim); err != nil {
 		t.Fatalf("expected persistent approval state PVC: %v", err)
 	}
@@ -158,18 +163,18 @@ func TestReconcileMCPSandboxApprovalStateRequiresCompatibleImage(t *testing.T) {
 	_ = clientgoscheme.AddToScheme(scheme)
 	_ = runtimev1alpha1.AddToScheme(scheme)
 	rt := &runtimev1alpha1.TrussiumRuntime{
-		ObjectMeta: metav1.ObjectMeta{Name: "demo", Namespace: "default"},
+		ObjectMeta: metav1.ObjectMeta{Name: testTrussiumRuntimeName, Namespace: testDefaultNamespace},
 		Spec: runtimev1alpha1.TrussiumRuntimeSpec{MCPSandbox: &runtimev1alpha1.MCPSandboxSpec{
 			Enabled:   true,
 			SecretRef: &runtimev1alpha1.SecretKeyReference{Name: "sandbox-token", Key: "token"},
 			ApprovalState: &runtimev1alpha1.MCPSandboxApprovalStateSpec{
-				Enabled: true, SecretRef: &runtimev1alpha1.SecretKeyReference{Name: "node-approval", Key: "secret"},
+				Enabled: true, SecretRef: &runtimev1alpha1.SecretKeyReference{Name: testNodeApprovalSecretRef, Key: "secret"},
 			},
 		}},
 	}
 	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(rt).Build()
 	r := &TrussiumRuntimeReconciler{Client: c, Scheme: scheme}
-	if err := r.reconcileMCPSandbox(context.Background(), rt); err == nil || !strings.Contains(err.Error(), "default") {
+	if err := r.reconcileMCPSandbox(context.Background(), rt); err == nil || !strings.Contains(err.Error(), testDefaultNamespace) {
 		t.Fatalf("expected default image compatibility error, got %v", err)
 	}
 }
