@@ -23,6 +23,7 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/utils/ptr"
@@ -38,6 +39,8 @@ const (
 	mcpSandboxDefaultSecretName = "trussium-mcp-sandbox"
 	mcpSandboxDefaultSecretKey  = "token"
 	mcpSandboxWorkspaceMount    = "/workspace"
+	mcpSandboxStateMount        = "/var/lib/trussium-mcp-sandbox"
+	mcpSandboxStatePath         = mcpSandboxStateMount + "/approval-nonces.sqlite3"
 )
 
 func mcpSandboxName(runtimeResource *runtimev1alpha1.TrussiumRuntime) string {
@@ -118,10 +121,38 @@ func buildMCPSandboxDeployment(runtimeResource *runtimev1alpha1.TrussiumRuntime)
 			Value: strconv.FormatInt(int64(*spec.ScreenshotMaxDim), 10),
 		})
 	}
+	volumes := []corev1.Volume{
+		{Name: "workspace", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}},
+	}
+	volumeMounts := []corev1.VolumeMount{{Name: "workspace", MountPath: mcpSandboxWorkspaceMount}}
+	if spec != nil && spec.ApprovalState != nil && spec.ApprovalState.Enabled {
+		state := spec.ApprovalState
+		if state.SecretRef != nil {
+			env = append(env, corev1.EnvVar{
+				Name: "SANDBOX_FLEET_APPROVAL_SECRET",
+				ValueFrom: &corev1.EnvVarSource{SecretKeyRef: &corev1.SecretKeySelector{
+					LocalObjectReference: corev1.LocalObjectReference{Name: state.SecretRef.Name}, Key: state.SecretRef.Key,
+				}},
+			})
+		}
+		claimName := state.ExistingClaim
+		if claimName == "" {
+			claimName = mcpSandboxApprovalStateClaimName(runtimeResource)
+		}
+		env = append(env, corev1.EnvVar{Name: "SANDBOX_APPROVAL_STATE_PATH", Value: mcpSandboxStatePath})
+		volumes = append(volumes, corev1.Volume{Name: "approval-state", VolumeSource: corev1.VolumeSource{
+			PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: claimName},
+		}})
+		volumeMounts = append(volumeMounts, corev1.VolumeMount{Name: "approval-state", MountPath: mcpSandboxStateMount})
+	}
 
 	var resources corev1.ResourceRequirements
 	if spec != nil {
 		resources = spec.Resources
+	}
+	strategy := appsv1.DeploymentStrategy{}
+	if spec != nil && spec.ApprovalState != nil && spec.ApprovalState.Enabled {
+		strategy.Type = appsv1.RecreateDeploymentStrategyType
 	}
 
 	probe := &corev1.Probe{
@@ -144,6 +175,7 @@ func buildMCPSandboxDeployment(runtimeResource *runtimev1alpha1.TrussiumRuntime)
 		},
 		Spec: appsv1.DeploymentSpec{
 			Replicas: ptr.To(int32(1)),
+			Strategy: strategy,
 			Selector: &metav1.LabelSelector{MatchLabels: selector},
 			Template: corev1.PodTemplateSpec{
 				ObjectMeta: metav1.ObjectMeta{Labels: selector},
@@ -180,21 +212,45 @@ func buildMCPSandboxDeployment(runtimeResource *runtimev1alpha1.TrussiumRuntime)
 							LivenessProbe:  probe,
 							ReadinessProbe: probe,
 							Resources:      resources,
-							VolumeMounts: []corev1.VolumeMount{
-								{Name: "workspace", MountPath: mcpSandboxWorkspaceMount},
-							},
+							VolumeMounts:   volumeMounts,
 						},
 					},
-					Volumes: []corev1.Volume{
-						{
-							Name:         "workspace",
-							VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}},
-						},
-					},
+					Volumes: volumes,
 				},
 			},
 		},
 	}
+}
+
+func mcpSandboxApprovalStateClaimName(runtimeResource *runtimev1alpha1.TrussiumRuntime) string {
+	return mcpSandboxName(runtimeResource) + "-approval-state"
+}
+
+func buildMCPSandboxApprovalStatePVC(runtimeResource *runtimev1alpha1.TrussiumRuntime) (*corev1.PersistentVolumeClaim, error) {
+	state := runtimeResource.Spec.MCPSandbox.ApprovalState
+	size := state.Size
+	if size == "" {
+		size = "1Gi"
+	}
+	quantity, err := resource.ParseQuantity(size)
+	if err != nil {
+		return nil, fmt.Errorf("invalid MCP sandbox approval-state storage size %q: %w", size, err)
+	}
+	claim := &corev1.PersistentVolumeClaim{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: mcpSandboxApprovalStateClaimName(runtimeResource), Namespace: runtimeResource.Namespace,
+			Labels:      mcpSandboxLabels(runtimeResource),
+			Annotations: map[string]string{"runtime.trussium.io/retain-approval-state": "true"},
+		},
+		Spec: corev1.PersistentVolumeClaimSpec{
+			AccessModes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce},
+			Resources:   corev1.VolumeResourceRequirements{Requests: corev1.ResourceList{corev1.ResourceStorage: quantity}},
+		},
+	}
+	if state.StorageClassName != nil && *state.StorageClassName != "" {
+		claim.Spec.StorageClassName = state.StorageClassName
+	}
+	return claim, nil
 }
 
 func buildMCPSandboxService(runtimeResource *runtimev1alpha1.TrussiumRuntime) *corev1.Service {

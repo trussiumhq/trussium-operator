@@ -169,6 +169,55 @@ spec:
                 description: MCPSandbox configures an optional containerized trussium-mcp-sandbox
                   deployment.
                 properties:
+                  approvalState:
+                    description: ApprovalState optionally persists single-use fleet
+                      approval nonce state.
+                    properties:
+                      enabled:
+                        description: |-
+                          Enabled enables durable approval nonce storage. Requires secretRef and either
+                          an existing PVC or a dynamically provisioned PVC.
+                        type: boolean
+                      existingClaim:
+                        description: ExistingClaim uses a pre-created PVC instead
+                          of creating one.
+                        pattern: ^$|^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$
+                        type: string
+                      secretRef:
+                        description: |-
+                          SecretRef references the per-node secret used to authenticate fleet permits.
+                          The secret value is injected into the Sandbox process through a SecretKeyRef.
+                        properties:
+                          key:
+                            description: Key is the key containing the credential
+                              value.
+                            maxLength: 253
+                            minLength: 1
+                            pattern: ^[A-Za-z0-9._-]+$
+                            type: string
+                          name:
+                            description: Name is the Secret name in the TrussiumRuntime
+                              namespace.
+                            maxLength: 253
+                            minLength: 1
+                            pattern: ^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$
+                            type: string
+                        required:
+                        - key
+                        - name
+                        type: object
+                      size:
+                        default: 1Gi
+                        description: Size is the requested capacity for a generated
+                          PVC (default 1Gi).
+                        pattern: ^[1-9][0-9]*(Ki|Mi|Gi|Ti|Pi|Ei)$
+                        type: string
+                      storageClassName:
+                        description: |-
+                          StorageClassName selects a StorageClass for a generated PVC. Empty uses the
+                          cluster default StorageClass.
+                        type: string
+                    type: object
                   enabled:
                     description: Enabled deploys trussium-mcp-sandbox alongside the
                       Trussium runtime when true.
@@ -323,6 +372,11 @@ spec:
                     - name
                     type: object
                 type: object
+                x-kubernetes-validations:
+                - message: mcpSandbox.secretRef, image, and approvalState.secretRef
+                    are required when approvalState is enabled
+                  rule: '!has(self.approvalState) || !self.approvalState.enabled ||
+                    (has(self.secretRef) && has(self.image) && has(self.approvalState.secretRef))'
               modelServing:
                 description: |-
                   ModelServing optionally manages independent model-server profile

@@ -269,6 +269,45 @@ companion `<name>-mcp-sandbox` `Deployment`, `ClusterIP` `Service` (default port
 - `spec.mcpSandbox.screenshotMaxDim`: optional `SCREENSHOT_MAX_DIM` downscaling cap.
 - `spec.mcpSandbox.networkPolicy.enabled`: defaults to `true`.
 
+Durable one-time approval replay protection is opt-in. It requires a Sandbox
+image that supports `SANDBOX_FLEET_APPROVAL_SECRET` and
+`SANDBOX_APPROVAL_STATE_PATH`; the default `v0.1.1` image does not include this
+feature. Sandbox `v0.8.1` provides the required support. Configure a unique
+Secret per node and a PVC-backed ledger:
+
+```yaml
+spec:
+  mcpSandbox:
+    enabled: true
+    image:
+      repository: ghcr.io/trussiumhq/trussium-mcp-sandbox
+      tag: v0.8.1
+    approvalState:
+      enabled: true
+      secretRef:
+        name: node-approval
+        key: secret
+      size: 1Gi
+      # storageClassName: fast-ssd
+      # existingClaim: precreated-approval-ledger
+```
+
+When enabled, the operator mounts the secret through a Kubernetes secret
+reference (the value is never copied into the TrussiumRuntime or returned by
+the operator API) and mounts the state database at
+`/var/lib/trussium-mcp-sandbox/approval-nonces.sqlite3`. Generated PVCs use
+`ReadWriteOnce`, are not garbage-collected with the TrussiumRuntime, and are
+retained when this feature is disabled so replay protection is not silently
+reset. Plan and perform PVC cleanup explicitly after retiring a node. PVC
+storage settings are applied at creation; use a pre-created claim when storage
+needs cluster-specific provisioning. A pre-created claim must use only
+`ReadWriteOnce` and be dedicated to this Sandbox node; do not share it between
+runtimes or nodes. The operator rejects broader or mixed access modes, but
+Kubernetes cannot detect whether another workload also mounts that claim. This
+configures durable Sandbox permit
+replay state only; it does not provision fleet enrollment, remote access, or
+node-discovery services.
+
 ## Self-hosted model serving
 
 `TrussiumRuntime.spec.provider.baseURL` can target an externally managed
