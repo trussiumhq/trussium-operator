@@ -395,6 +395,37 @@ type MCPSandboxNetworkPolicySpec struct {
 	Enabled *bool `json:"enabled,omitempty"`
 }
 
+// MCPSandboxApprovalStateSpec configures durable replay protection for approved
+// remote tool permits. The Sandbox image must support the approval-state env vars.
+type MCPSandboxApprovalStateSpec struct {
+	// Enabled enables durable approval nonce storage. Requires secretRef and either
+	// an existing PVC or a dynamically provisioned PVC.
+	// +optional
+	Enabled bool `json:"enabled,omitempty"`
+
+	// SecretRef references the per-node secret used to authenticate fleet permits.
+	// The secret value is injected into the Sandbox process through a SecretKeyRef.
+	// +optional
+	SecretRef *SecretKeyReference `json:"secretRef,omitempty"`
+
+	// ExistingClaim uses a pre-created PVC instead of creating one.
+	// +optional
+	// +kubebuilder:validation:Pattern=`^$|^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$`
+	ExistingClaim string `json:"existingClaim,omitempty"`
+
+	// StorageClassName selects a StorageClass for a generated PVC. Empty uses the
+	// cluster default StorageClass.
+	// +optional
+	StorageClassName *string `json:"storageClassName,omitempty"`
+
+	// Size is the requested capacity for a generated PVC (default 1Gi).
+	// +optional
+	// +kubebuilder:default="1Gi"
+	// +kubebuilder:validation:Pattern=`^[1-9][0-9]*(Ki|Mi|Gi|Ti|Pi|Ei)$`
+	Size string `json:"size,omitempty"`
+}
+
+// +kubebuilder:validation:XValidation:rule="!has(self.approvalState) || !self.approvalState.enabled || (has(self.secretRef) && has(self.image) && has(self.approvalState.secretRef))",message="mcpSandbox.secretRef, image, and approvalState.secretRef are required when approvalState is enabled"
 // MCPSandboxSpec defines an optional containerized trussium-mcp-sandbox sidecar deployment.
 type MCPSandboxSpec struct {
 	// Enabled deploys trussium-mcp-sandbox alongside the Trussium runtime when true.
@@ -429,6 +460,10 @@ type MCPSandboxSpec struct {
 	// NetworkPolicy configures optional NetworkPolicy isolation for MCP sandbox Pods.
 	// +optional
 	NetworkPolicy *MCPSandboxNetworkPolicySpec `json:"networkPolicy,omitempty"`
+
+	// ApprovalState optionally persists single-use fleet approval nonce state.
+	// +optional
+	ApprovalState *MCPSandboxApprovalStateSpec `json:"approvalState,omitempty"`
 }
 
 // TrussiumRuntimeSpec defines the desired state of a Trussium runtime.

@@ -18,6 +18,7 @@ package controller
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -60,6 +61,11 @@ func TestBuildMCPSandboxResources(t *testing.T) {
 	if !sawMaxDim {
 		t.Fatal("expected SCREENSHOT_MAX_DIM=1024 env var")
 	}
+	for _, e := range dep.Spec.Template.Spec.Containers[0].Env {
+		if e.Name == "SANDBOX_APPROVAL_STATE_PATH" || e.Name == "SANDBOX_FLEET_APPROVAL_SECRET" {
+			t.Fatalf("approval state must be absent by default, found env %q", e.Name)
+		}
+	}
 
 	svc := buildMCPSandboxService(rt)
 	if svc.Spec.Ports[0].Port != 8088 {
@@ -80,7 +86,11 @@ func TestReconcileMCPSandboxLifecycle(t *testing.T) {
 	rt := &runtimev1alpha1.TrussiumRuntime{
 		ObjectMeta: metav1.ObjectMeta{Name: "demo", Namespace: "default"},
 		Spec: runtimev1alpha1.TrussiumRuntimeSpec{
-			MCPSandbox: &runtimev1alpha1.MCPSandboxSpec{Enabled: true},
+			MCPSandbox: &runtimev1alpha1.MCPSandboxSpec{Enabled: true,
+				Image: &runtimev1alpha1.RuntimeImageSpec{Repository: mcpSandboxDefaultRepo, Tag: ptr.To("v0.1.2")},
+				ApprovalState: &runtimev1alpha1.MCPSandboxApprovalStateSpec{
+					Enabled: true, SecretRef: &runtimev1alpha1.SecretKeyReference{Name: "node-approval", Key: "secret"}, Size: "2Gi",
+				}},
 		},
 	}
 
@@ -102,6 +112,34 @@ func TestReconcileMCPSandboxLifecycle(t *testing.T) {
 	if err := c.Get(ctx, key, &networkingv1.NetworkPolicy{}); err != nil {
 		t.Fatalf("expected NetworkPolicy to exist: %v", err)
 	}
+	dep := &appsv1.Deployment{}
+	if err := c.Get(ctx, key, dep); err != nil {
+		t.Fatal(err)
+	}
+	if dep.Spec.Strategy.Type != appsv1.RecreateDeploymentStrategyType {
+		t.Fatalf("persistent state requires recreate deployment strategy, got %q", dep.Spec.Strategy.Type)
+	}
+	var sawApprovalSecret, sawStatePath bool
+	for _, env := range dep.Spec.Template.Spec.Containers[0].Env {
+		if env.Name == "SANDBOX_FLEET_APPROVAL_SECRET" && env.ValueFrom != nil && env.ValueFrom.SecretKeyRef != nil && env.ValueFrom.SecretKeyRef.Name == "node-approval" {
+			sawApprovalSecret = true
+		}
+		if env.Name == "SANDBOX_APPROVAL_STATE_PATH" && env.Value == mcpSandboxStatePath {
+			sawStatePath = true
+		}
+	}
+	if !sawApprovalSecret || !sawStatePath {
+		t.Fatalf("approval state configuration missing: secret=%t path=%t", sawApprovalSecret, sawStatePath)
+	}
+	claim := &corev1.PersistentVolumeClaim{}
+	claimKey := types.NamespacedName{Name: mcpSandboxApprovalStateClaimName(rt), Namespace: "default"}
+	if err := c.Get(ctx, claimKey, claim); err != nil {
+		t.Fatalf("expected persistent approval state PVC: %v", err)
+	}
+	requestedStorage := claim.Spec.Resources.Requests[corev1.ResourceStorage]
+	if got := requestedStorage.String(); got != "2Gi" {
+		t.Fatalf("expected 2Gi claim, got %s", got)
+	}
 
 	rt.Spec.MCPSandbox.Enabled = false
 	if err := r.reconcileMCPSandbox(ctx, rt); err != nil {
@@ -109,5 +147,29 @@ func TestReconcileMCPSandboxLifecycle(t *testing.T) {
 	}
 	if err := c.Get(ctx, key, &appsv1.Deployment{}); err == nil {
 		t.Fatal("expected Deployment to be deleted when disabled")
+	}
+	if err := c.Get(ctx, claimKey, &corev1.PersistentVolumeClaim{}); err != nil {
+		t.Fatalf("approval-state PVC must be retained to avoid silently resetting replay protection: %v", err)
+	}
+}
+
+func TestReconcileMCPSandboxApprovalStateRequiresCompatibleImage(t *testing.T) {
+	scheme := runtime.NewScheme()
+	_ = clientgoscheme.AddToScheme(scheme)
+	_ = runtimev1alpha1.AddToScheme(scheme)
+	rt := &runtimev1alpha1.TrussiumRuntime{
+		ObjectMeta: metav1.ObjectMeta{Name: "demo", Namespace: "default"},
+		Spec: runtimev1alpha1.TrussiumRuntimeSpec{MCPSandbox: &runtimev1alpha1.MCPSandboxSpec{
+			Enabled:   true,
+			SecretRef: &runtimev1alpha1.SecretKeyReference{Name: "sandbox-token", Key: "token"},
+			ApprovalState: &runtimev1alpha1.MCPSandboxApprovalStateSpec{
+				Enabled: true, SecretRef: &runtimev1alpha1.SecretKeyReference{Name: "node-approval", Key: "secret"},
+			},
+		}},
+	}
+	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(rt).Build()
+	r := &TrussiumRuntimeReconciler{Client: c, Scheme: scheme}
+	if err := r.reconcileMCPSandbox(context.Background(), rt); err == nil || !strings.Contains(err.Error(), "default") {
+		t.Fatalf("expected default image compatibility error, got %v", err)
 	}
 }

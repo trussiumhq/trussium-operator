@@ -26,8 +26,10 @@ import (
 	autoscalingv2 "k8s.io/api/autoscaling/v2"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/events"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
@@ -52,6 +54,7 @@ type TrussiumRuntimeReconciler struct {
 // +kubebuilder:rbac:groups=runtime.trussium.io,resources=trussiumruntimes,verbs=get;list;watch
 // +kubebuilder:rbac:groups=runtime.trussium.io,resources=trussiumruntimes/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups="",resources=configmaps;serviceaccounts;services,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups="",resources=persistentvolumeclaims,verbs=get;list;watch;create
 // +kubebuilder:rbac:groups="",resources=pods,verbs=get;list;watch
 // +kubebuilder:rbac:groups="",resources=secrets,verbs=get;list;watch
 // +kubebuilder:rbac:groups=apps,resources=deployments,verbs=get;list;watch;create;update;patch;delete
@@ -714,6 +717,39 @@ func (r *TrussiumRuntimeReconciler) reconcileMCPSandbox(
 			return err
 		}
 		return client.IgnoreNotFound(r.Delete(ctx, &networkingv1.NetworkPolicy{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns}}))
+	}
+	if state := runtimeResource.Spec.MCPSandbox.ApprovalState; state != nil && state.Enabled {
+		if state.SecretRef == nil {
+			return fmt.Errorf("mcpSandbox.approvalState.secretRef is required when approval-state persistence is enabled")
+		}
+		if spec := runtimeResource.Spec.MCPSandbox; spec.Image == nil || runtimeImage(*spec.Image) == mcpSandboxDefaultRepo+":"+mcpSandboxDefaultTag {
+			return fmt.Errorf("mcpSandbox.image must select a Sandbox release with durable approval-state support; the default %s image does not support it", mcpSandboxDefaultRepo+":"+mcpSandboxDefaultTag)
+		}
+		claimName := state.ExistingClaim
+		if claimName == "" {
+			claim, err := buildMCPSandboxApprovalStatePVC(runtimeResource)
+			if err != nil {
+				return err
+			}
+			currentClaim := &corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{Name: claim.Name, Namespace: claim.Namespace}}
+			err = r.Get(ctx, client.ObjectKeyFromObject(currentClaim), currentClaim)
+			if apierrors.IsNotFound(err) {
+				if err := r.Create(ctx, claim); err != nil {
+					if !apierrors.IsAlreadyExists(err) {
+						return fmt.Errorf("create MCP sandbox approval-state PVC: %w", err)
+					}
+				}
+				// Do not immediately read through the cache: the just-created claim
+				// may not be visible there yet.
+				claimName = claim.Name
+			} else if err != nil {
+				return fmt.Errorf("get MCP sandbox approval-state PVC: %w", err)
+			} else {
+				claimName = currentClaim.Name
+			}
+		} else if err := r.Get(ctx, types.NamespacedName{Name: claimName, Namespace: ns}, &corev1.PersistentVolumeClaim{}); err != nil {
+			return fmt.Errorf("MCP sandbox approval-state PVC %q is unavailable: %w", claimName, err)
+		}
 	}
 
 	desiredDep := buildMCPSandboxDeployment(runtimeResource)
