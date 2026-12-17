@@ -272,7 +272,8 @@ companion `<name>-mcp-sandbox` `Deployment`, `ClusterIP` `Service` (default port
 Durable one-time approval replay protection is opt-in. It requires a Sandbox
 image that supports `SANDBOX_FLEET_APPROVAL_SECRET` and
 `SANDBOX_APPROVAL_STATE_PATH`; the default `v0.1.1` image does not include this
-feature. Configure a unique Secret per node and a PVC-backed ledger:
+feature. Sandbox `v0.8.1` provides the required support. Configure a unique
+Secret per node and a PVC-backed ledger:
 
 ```yaml
 spec:
@@ -280,7 +281,7 @@ spec:
     enabled: true
     image:
       repository: ghcr.io/trussiumhq/trussium-mcp-sandbox
-      tag: <version-with-durable-approval-state>
+      tag: v0.8.1
     approvalState:
       enabled: true
       secretRef:

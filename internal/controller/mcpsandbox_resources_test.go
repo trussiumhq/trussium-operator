@@ -94,7 +94,7 @@ func TestReconcileMCPSandboxLifecycle(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{Name: testTrussiumRuntimeName, Namespace: testDefaultNamespace},
 		Spec: runtimev1alpha1.TrussiumRuntimeSpec{
 			MCPSandbox: &runtimev1alpha1.MCPSandboxSpec{Enabled: true,
-				Image: &runtimev1alpha1.RuntimeImageSpec{Repository: mcpSandboxDefaultRepo, Tag: ptr.To("v0.1.2")},
+				Image: &runtimev1alpha1.RuntimeImageSpec{Repository: mcpSandboxDefaultRepo, Tag: ptr.To("v0.8.1")},
 				ApprovalState: &runtimev1alpha1.MCPSandboxApprovalStateSpec{
 					Enabled: true, SecretRef: &runtimev1alpha1.SecretKeyReference{Name: testNodeApprovalSecretRef, Key: testSecretKey}, Size: "2Gi",
 				}},
@@ -199,7 +199,7 @@ func TestReconcileMCPSandboxApprovalStateExistingClaimMustBeReadWriteOnce(t *tes
 				ObjectMeta: metav1.ObjectMeta{Name: testTrussiumRuntimeName, Namespace: testDefaultNamespace},
 				Spec: runtimev1alpha1.TrussiumRuntimeSpec{MCPSandbox: &runtimev1alpha1.MCPSandboxSpec{
 					Enabled: true,
-					Image:   &runtimev1alpha1.RuntimeImageSpec{Repository: mcpSandboxDefaultRepo, Tag: ptr.To("v0.1.2")},
+					Image:   &runtimev1alpha1.RuntimeImageSpec{Repository: mcpSandboxDefaultRepo, Tag: ptr.To("v0.8.1")},
 					ApprovalState: &runtimev1alpha1.MCPSandboxApprovalStateSpec{
 						Enabled: true, SecretRef: &runtimev1alpha1.SecretKeyReference{Name: testNodeApprovalSecretRef, Key: testSecretKey}, ExistingClaim: "ledger",
 					},
