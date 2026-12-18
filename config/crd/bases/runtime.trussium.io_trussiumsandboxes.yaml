@@ -48,6 +48,26 @@ spec:
               enforceNetworkPolicy:
                 description: EnforceNetworkPolicy restricts cross-tenant lateral traffic.
                 type: boolean
+              gitTokenSecretRef:
+                description: GitTokenSecretRef references the Secret key providing
+                  GIT_TOKEN for private repository clones.
+                properties:
+                  key:
+                    description: Key is the key containing the credential value.
+                    maxLength: 253
+                    minLength: 1
+                    pattern: ^[A-Za-z0-9._-]+$
+                    type: string
+                  name:
+                    description: Name is the Secret name in the TrussiumRuntime namespace.
+                    maxLength: 253
+                    minLength: 1
+                    pattern: ^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$
+                    type: string
+                required:
+                - key
+                - name
+                type: object
               idleTimeoutSeconds:
                 description: IdleTimeoutSeconds controls automatic scale-to-zero /
                   cleanup after inactivity.
