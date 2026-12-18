@@ -1,0 +1,104 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.21.0
+  name: trussiumsandboxes.runtime.trussium.io
+spec:
+  group: runtime.trussium.io
+  names:
+    kind: TrussiumSandbox
+    listKind: TrussiumSandboxList
+    plural: trussiumsandboxes
+    singular: trussiumsandbox
+  scope: Namespaced
+  versions:
+  - name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: TrussiumSandbox is the Schema for isolated per-project agent
+          sandboxes.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: TrussiumSandboxSpec defines the desired state of an isolated
+              per-project sandbox.
+            properties:
+              branch:
+                description: Branch is the Git branch checked out on startup (defaults
+                  to main).
+                type: string
+              enforceNetworkPolicy:
+                description: EnforceNetworkPolicy restricts cross-tenant lateral traffic.
+                type: boolean
+              gitTokenSecretRef:
+                description: GitTokenSecretRef references the Secret key providing
+                  GIT_TOKEN for private repository clones.
+                properties:
+                  key:
+                    description: Key is the key containing the credential value.
+                    maxLength: 253
+                    minLength: 1
+                    pattern: ^[A-Za-z0-9._-]+$
+                    type: string
+                  name:
+                    description: Name is the Secret name in the TrussiumRuntime namespace.
+                    maxLength: 253
+                    minLength: 1
+                    pattern: ^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$
+                    type: string
+                required:
+                - key
+                - name
+                type: object
+              idleTimeoutSeconds:
+                description: IdleTimeoutSeconds controls automatic scale-to-zero /
+                  cleanup after inactivity.
+                format: int32
+                type: integer
+              ownerUid:
+                description: OwnerUID identifies the tenant owning this sandbox.
+                type: string
+              projectId:
+                description: ProjectID links this sandbox to a Trussium project or
+                  session.
+                type: string
+              repoUrl:
+                description: RepoURL is the Git repository cloned into WORKSPACE_ROOT
+                  on startup.
+                type: string
+            required:
+            - projectId
+            type: object
+          status:
+            description: TrussiumSandboxStatus defines the observed state of TrussiumSandbox.
+            properties:
+              endpointUrl:
+                description: EndpointURL is the internal MCP sandbox URL.
+                type: string
+              phase:
+                description: Phase reports Provisioning, Ready, Sleeping, or Terminated.
+                type: string
+            type: object
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}

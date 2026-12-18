@@ -39,13 +39,14 @@ const (
 	testMCPSandboxName        = "demo-mcp-sandbox"
 	testTrussiumRuntimeName   = "demo"
 	testDefaultNamespace      = "default"
+	testTrussiumNamespace     = "trussium-system"
 	testNodeApprovalSecretRef = "node-approval"
 	testSecretKey             = "secret"
 )
 
 func TestBuildMCPSandboxResources(t *testing.T) {
 	rt := &runtimev1alpha1.TrussiumRuntime{
-		ObjectMeta: metav1.ObjectMeta{Name: testTrussiumRuntimeName, Namespace: "trussium-system"},
+		ObjectMeta: metav1.ObjectMeta{Name: testTrussiumRuntimeName, Namespace: testTrussiumNamespace},
 		Spec: runtimev1alpha1.TrussiumRuntimeSpec{
 			MCPSandbox: &runtimev1alpha1.MCPSandboxSpec{
 				Enabled:          true,
@@ -168,7 +169,7 @@ func TestReconcileMCPSandboxApprovalStateRequiresCompatibleImage(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{Name: testTrussiumRuntimeName, Namespace: testDefaultNamespace},
 		Spec: runtimev1alpha1.TrussiumRuntimeSpec{MCPSandbox: &runtimev1alpha1.MCPSandboxSpec{
 			Enabled:   true,
-			SecretRef: &runtimev1alpha1.SecretKeyReference{Name: "sandbox-token", Key: "token"},
+			SecretRef: &runtimev1alpha1.SecretKeyReference{Name: "sandbox-token", Key: mcpSandboxDefaultSecretKey},
 			ApprovalState: &runtimev1alpha1.MCPSandboxApprovalStateSpec{
 				Enabled: true, SecretRef: &runtimev1alpha1.SecretKeyReference{Name: testNodeApprovalSecretRef, Key: testSecretKey},
 			},

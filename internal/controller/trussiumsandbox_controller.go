@@ -110,9 +110,9 @@ func (r *TrussiumSandboxReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 	}
 
 	labels := map[string]string{
-		"app.kubernetes.io/name":       "trussium-sandbox",
-		"app.kubernetes.io/instance":   sbx.Name,
-		"trussium.io/project-id":       sbx.Spec.ProjectID,
+		"app.kubernetes.io/name":     "trussium-sandbox",
+		"app.kubernetes.io/instance": sbx.Name,
+		"trussium.io/project-id":     sbx.Spec.ProjectID,
 	}
 
 	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: sbx.Name, Namespace: sbx.Namespace}}
