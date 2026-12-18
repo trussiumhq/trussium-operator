@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"fmt"
+	"os"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -18,11 +19,78 @@ import (
 	runtimev1alpha1 "github.com/trussiumhq/trussium-operator/api/v1alpha1"
 )
 
+const (
+	defaultSandboxGitImage     = "alpine/git:latest"
+	sandboxWorkspaceVolumeName = "workspace"
+	sandboxWorkspaceMountPath  = "/workspace"
+)
+
+const gitCloneScript = `set -eu
+if [ -n "${GIT_TOKEN:-}" ]; then
+  askpass="$(mktemp)"
+  printf '#!/bin/sh\nprintf "%%s\n" "$GIT_TOKEN"\n' > "$askpass"
+  chmod 700 "$askpass"
+  export GIT_ASKPASS="$askpass"
+  export GIT_TERMINAL_PROMPT=0
+  set -- -c credential.username=x-access-token
+else
+  set --
+fi
+if [ -n "${GIT_BRANCH:-}" ]; then
+  exec git "$@" clone --branch "$GIT_BRANCH" -- "$REPO_URL" /workspace
+else
+  exec git "$@" clone -- "$REPO_URL" /workspace
+fi`
+
+func sandboxGitImage() string {
+	if img := os.Getenv("SANDBOX_GIT_IMAGE"); img != "" {
+		return img
+	}
+	return defaultSandboxGitImage
+}
+
+func buildSandboxGitCloneInitContainer(sbx *runtimev1alpha1.TrussiumSandbox) corev1.Container {
+	env := []corev1.EnvVar{
+		{Name: "REPO_URL", Value: sbx.Spec.RepoURL},
+	}
+	if sbx.Spec.Branch != "" {
+		env = append(env, corev1.EnvVar{Name: "GIT_BRANCH", Value: sbx.Spec.Branch})
+	}
+	if sbx.Spec.GitTokenSecretRef != nil && sbx.Spec.GitTokenSecretRef.Name != "" && sbx.Spec.GitTokenSecretRef.Key != "" {
+		env = append(env, corev1.EnvVar{
+			Name: "GIT_TOKEN",
+			ValueFrom: &corev1.EnvVarSource{
+				SecretKeyRef: &corev1.SecretKeySelector{
+					LocalObjectReference: corev1.LocalObjectReference{Name: sbx.Spec.GitTokenSecretRef.Name},
+					Key:                  sbx.Spec.GitTokenSecretRef.Key,
+				},
+			},
+		})
+	}
+	return corev1.Container{
+		Name:    "git-clone",
+		Image:   sandboxGitImage(),
+		Command: []string{"/bin/sh", "-c"},
+		Args:    []string{gitCloneScript},
+		Env:     env,
+		VolumeMounts: []corev1.VolumeMount{
+			{Name: sandboxWorkspaceVolumeName, MountPath: sandboxWorkspaceMountPath},
+		},
+	}
+}
+
 // TrussiumSandboxReconciler reconciles a TrussiumSandbox object.
 type TrussiumSandboxReconciler struct {
 	client.Client
 	Scheme *runtime.Scheme
 }
+
+// +kubebuilder:rbac:groups=runtime.trussium.io,resources=trussiumsandboxes,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups=runtime.trussium.io,resources=trussiumsandboxes/status,verbs=get;update;patch
+// +kubebuilder:rbac:groups=runtime.trussium.io,resources=trussiumsandboxes/finalizers,verbs=update
+// +kubebuilder:rbac:groups="",resources=pods,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups="",resources=services,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups=networking.k8s.io,resources=networkpolicies,verbs=get;list;watch;create;update;patch;delete
 
 // Reconcile ensures the isolated Pod, Service, and optional NetworkPolicy exist for a TrussiumSandbox.
 func (r *TrussiumSandboxReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
@@ -51,6 +119,18 @@ func (r *TrussiumSandboxReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 	if _, err := controllerutil.CreateOrUpdate(ctx, r.Client, pod, func() error {
 		pod.Labels = labels
 		if len(pod.Spec.Containers) == 0 {
+			var volumeMounts []corev1.VolumeMount
+			if sbx.Spec.RepoURL != "" {
+				pod.Spec.Volumes = []corev1.Volume{{
+					Name:         sandboxWorkspaceVolumeName,
+					VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}},
+				}}
+				pod.Spec.InitContainers = []corev1.Container{buildSandboxGitCloneInitContainer(&sbx)}
+				volumeMounts = []corev1.VolumeMount{{
+					Name:      sandboxWorkspaceVolumeName,
+					MountPath: sandboxWorkspaceMountPath,
+				}}
+			}
 			pod.Spec.Containers = []corev1.Container{{
 				Name:  "sandbox",
 				Image: "ghcr.io/trussiumhq/trussium-mcp-sandbox:latest",
@@ -59,6 +139,7 @@ func (r *TrussiumSandboxReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 					{Name: "SANDBOX_NODE_ID", Value: sbx.Name},
 					{Name: "SANDBOX_PROJECT_ID", Value: sbx.Spec.ProjectID},
 				},
+				VolumeMounts: volumeMounts,
 			}}
 		}
 		return controllerutil.SetControllerReference(&sbx, pod, r.Scheme)

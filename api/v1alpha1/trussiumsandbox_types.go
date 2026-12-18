@@ -18,6 +18,10 @@ type TrussiumSandboxSpec struct {
 	// Branch is the Git branch checked out on startup (defaults to main).
 	Branch string `json:"branch,omitempty"`
 
+	// GitTokenSecretRef references the Secret key providing GIT_TOKEN for private repository clones.
+	// +optional
+	GitTokenSecretRef *SecretKeyReference `json:"gitTokenSecretRef,omitempty"`
+
 	// IdleTimeoutSeconds controls automatic scale-to-zero / cleanup after inactivity.
 	IdleTimeoutSeconds int32 `json:"idleTimeoutSeconds,omitempty"`
 
