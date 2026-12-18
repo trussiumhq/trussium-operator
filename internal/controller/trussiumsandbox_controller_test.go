@@ -17,6 +17,12 @@ import (
 	runtimev1alpha1 "github.com/trussiumhq/trussium-operator/api/v1alpha1"
 )
 
+const (
+	testSandboxName              = "sbx-test"
+	testSandboxRepoName          = "sbx-repo"
+	testSandboxDefaultBranchName = "sbx-default-branch"
+)
+
 func newSandboxTestScheme() *runtime.Scheme {
 	scheme := runtime.NewScheme()
 	_ = clientgoscheme.AddToScheme(scheme)
@@ -47,8 +53,8 @@ func TestTrussiumSandboxReconcilerCreatesPodServiceAndNetworkPolicy(t *testing.T
 
 	sbx := &runtimev1alpha1.TrussiumSandbox{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:              "sbx-test",
-			Namespace:         "trussium-system",
+			Name:              testSandboxName,
+			Namespace:         testTrussiumNamespace,
 			CreationTimestamp: metav1.Now(),
 		},
 		Spec: runtimev1alpha1.TrussiumSandboxSpec{
@@ -65,25 +71,25 @@ func TestTrussiumSandboxReconcilerCreatesPodServiceAndNetworkPolicy(t *testing.T
 
 	rec := &TrussiumSandboxReconciler{Client: cl, Scheme: scheme}
 	_, err := rec.Reconcile(context.Background(), ctrl.Request{
-		NamespacedName: types.NamespacedName{Name: "sbx-test", Namespace: "trussium-system"},
+		NamespacedName: types.NamespacedName{Name: testSandboxName, Namespace: testTrussiumNamespace},
 	})
 	if err != nil {
 		t.Fatalf("reconcile failed: %v", err)
 	}
 
 	var pod corev1.Pod
-	if err := cl.Get(context.Background(), types.NamespacedName{Name: "sbx-test", Namespace: "trussium-system"}, &pod); err != nil {
+	if err := cl.Get(context.Background(), types.NamespacedName{Name: testSandboxName, Namespace: testTrussiumNamespace}, &pod); err != nil {
 		t.Fatalf("expected pod: %v", err)
 	}
 	if len(pod.Spec.InitContainers) != 0 {
 		t.Fatalf("expected no init containers when RepoURL is empty, got %d", len(pod.Spec.InitContainers))
 	}
 	var svc corev1.Service
-	if err := cl.Get(context.Background(), types.NamespacedName{Name: "sbx-test", Namespace: "trussium-system"}, &svc); err != nil {
+	if err := cl.Get(context.Background(), types.NamespacedName{Name: testSandboxName, Namespace: testTrussiumNamespace}, &svc); err != nil {
 		t.Fatalf("expected service: %v", err)
 	}
 	var np networkingv1.NetworkPolicy
-	if err := cl.Get(context.Background(), types.NamespacedName{Name: "sbx-test", Namespace: "trussium-system"}, &np); err != nil {
+	if err := cl.Get(context.Background(), types.NamespacedName{Name: testSandboxName, Namespace: testTrussiumNamespace}, &np); err != nil {
 		t.Fatalf("expected networkpolicy: %v", err)
 	}
 }
@@ -93,8 +99,8 @@ func TestTrussiumSandboxReconcilerGitCloneInitContainer(t *testing.T) {
 
 	sbx := &runtimev1alpha1.TrussiumSandbox{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:              "sbx-repo",
-			Namespace:         "trussium-system",
+			Name:              testSandboxRepoName,
+			Namespace:         testTrussiumNamespace,
 			CreationTimestamp: metav1.Now(),
 		},
 		Spec: runtimev1alpha1.TrussiumSandboxSpec{
@@ -103,7 +109,7 @@ func TestTrussiumSandboxReconcilerGitCloneInitContainer(t *testing.T) {
 			Branch:    "feature/test",
 			GitTokenSecretRef: &runtimev1alpha1.SecretKeyReference{
 				Name: "git-creds",
-				Key:  "token",
+				Key:  mcpSandboxDefaultSecretKey,
 			},
 		},
 	}
@@ -116,13 +122,13 @@ func TestTrussiumSandboxReconcilerGitCloneInitContainer(t *testing.T) {
 
 	rec := &TrussiumSandboxReconciler{Client: cl, Scheme: scheme}
 	if _, err := rec.Reconcile(context.Background(), ctrl.Request{
-		NamespacedName: types.NamespacedName{Name: "sbx-repo", Namespace: "trussium-system"},
+		NamespacedName: types.NamespacedName{Name: testSandboxRepoName, Namespace: testTrussiumNamespace},
 	}); err != nil {
 		t.Fatalf("reconcile failed: %v", err)
 	}
 
 	var pod corev1.Pod
-	if err := cl.Get(context.Background(), types.NamespacedName{Name: "sbx-repo", Namespace: "trussium-system"}, &pod); err != nil {
+	if err := cl.Get(context.Background(), types.NamespacedName{Name: testSandboxRepoName, Namespace: testTrussiumNamespace}, &pod); err != nil {
 		t.Fatalf("expected pod: %v", err)
 	}
 
@@ -180,8 +186,8 @@ func TestTrussiumSandboxReconcilerGitCloneWithoutBranchAndCustomImage(t *testing
 
 	sbx := &runtimev1alpha1.TrussiumSandbox{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:              "sbx-default-branch",
-			Namespace:         "trussium-system",
+			Name:              testSandboxDefaultBranchName,
+			Namespace:         testTrussiumNamespace,
 			CreationTimestamp: metav1.Now(),
 		},
 		Spec: runtimev1alpha1.TrussiumSandboxSpec{
@@ -198,13 +204,13 @@ func TestTrussiumSandboxReconcilerGitCloneWithoutBranchAndCustomImage(t *testing
 
 	rec := &TrussiumSandboxReconciler{Client: cl, Scheme: scheme}
 	if _, err := rec.Reconcile(context.Background(), ctrl.Request{
-		NamespacedName: types.NamespacedName{Name: "sbx-default-branch", Namespace: "trussium-system"},
+		NamespacedName: types.NamespacedName{Name: testSandboxDefaultBranchName, Namespace: testTrussiumNamespace},
 	}); err != nil {
 		t.Fatalf("reconcile failed: %v", err)
 	}
 
 	var pod corev1.Pod
-	if err := cl.Get(context.Background(), types.NamespacedName{Name: "sbx-default-branch", Namespace: "trussium-system"}, &pod); err != nil {
+	if err := cl.Get(context.Background(), types.NamespacedName{Name: testSandboxDefaultBranchName, Namespace: testTrussiumNamespace}, &pod); err != nil {
 		t.Fatalf("expected pod: %v", err)
 	}
 	if len(pod.Spec.InitContainers) != 1 {
