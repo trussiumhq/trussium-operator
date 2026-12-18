@@ -1,0 +1,56 @@
+package v1alpha1
+
+import (
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+)
+
+// TrussiumSandboxSpec defines the desired state of an isolated per-project sandbox.
+type TrussiumSandboxSpec struct {
+	// ProjectID links this sandbox to a Trussium project or session.
+	ProjectID string `json:"projectId"`
+
+	// OwnerUID identifies the tenant owning this sandbox.
+	OwnerUID string `json:"ownerUid,omitempty"`
+
+	// RepoURL is the Git repository cloned into WORKSPACE_ROOT on startup.
+	RepoURL string `json:"repoUrl,omitempty"`
+
+	// Branch is the Git branch checked out on startup (defaults to main).
+	Branch string `json:"branch,omitempty"`
+
+	// IdleTimeoutSeconds controls automatic scale-to-zero / cleanup after inactivity.
+	IdleTimeoutSeconds int32 `json:"idleTimeoutSeconds,omitempty"`
+
+	// EnforceNetworkPolicy restricts cross-tenant lateral traffic.
+	EnforceNetworkPolicy bool `json:"enforceNetworkPolicy,omitempty"`
+}
+
+// TrussiumSandboxStatus defines the observed state of TrussiumSandbox.
+type TrussiumSandboxStatus struct {
+	// Phase reports Provisioning, Ready, Sleeping, or Terminated.
+	Phase string `json:"phase,omitempty"`
+
+	// EndpointURL is the internal MCP sandbox URL.
+	EndpointURL string `json:"endpointUrl,omitempty"`
+}
+
+// +kubebuilder:object:root=true
+// +kubebuilder:subresource:status
+
+// TrussiumSandbox is the Schema for isolated per-project agent sandboxes.
+type TrussiumSandbox struct {
+	metav1.TypeMeta   `json:",inline"`
+	metav1.ObjectMeta `json:"metadata,omitempty"`
+
+	Spec   TrussiumSandboxSpec   `json:"spec,omitempty"`
+	Status TrussiumSandboxStatus `json:"status,omitempty"`
+}
+
+// +kubebuilder:object:root=true
+
+// TrussiumSandboxList contains a list of TrussiumSandbox.
+type TrussiumSandboxList struct {
+	metav1.TypeMeta `json:",inline"`
+	metav1.ListMeta `json:"metadata,omitempty"`
+	Items           []TrussiumSandbox `json:"items"`
+}
