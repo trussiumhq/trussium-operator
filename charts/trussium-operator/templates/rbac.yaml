@@ -6,13 +6,13 @@ metadata:
     {{- include "trussium-operator.labels" . | nindent 4 }}
 rules:
   - apiGroups: [""]
-    resources: [configmaps, serviceaccounts, services]
+    resources: [configmaps, pods, serviceaccounts, services]
     verbs: [create, delete, get, list, patch, update, watch]
   - apiGroups: [""]
-    resources: [secrets]
-    verbs: [get, list, watch]
+    resources: [persistentvolumeclaims]
+    verbs: [create, get, list, watch]
   - apiGroups: [""]
-    resources: [pods]
+    resources: [secrets]
     verbs: [get, list, watch]
   - apiGroups: [apps]
     resources: [deployments]
@@ -33,8 +33,14 @@ rules:
     resources: [trussiumruntimes]
     verbs: [get, list, watch]
   - apiGroups: [runtime.trussium.io]
-    resources: [trussiumruntimes/status]
+    resources: [trussiumruntimes/status, trussiumsandboxes/status]
     verbs: [get, patch, update]
+  - apiGroups: [runtime.trussium.io]
+    resources: [trussiumsandboxes]
+    verbs: [create, delete, get, list, patch, update, watch]
+  - apiGroups: [runtime.trussium.io]
+    resources: [trussiumsandboxes/finalizers]
+    verbs: [update]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
