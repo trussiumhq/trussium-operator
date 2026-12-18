@@ -45,6 +45,8 @@ func addKnownTypes(scheme *runtime.Scheme) error {
 		GroupVersion,
 		&TrussiumRuntime{},
 		&TrussiumRuntimeList{},
+		&TrussiumSandbox{},
+		&TrussiumSandboxList{},
 	)
 
 	metav1.AddToGroupVersion(scheme, GroupVersion)
