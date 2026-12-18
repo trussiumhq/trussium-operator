@@ -1,0 +1,112 @@
+package controller
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
+	"k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/util/intstr"
+	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+
+	runtimev1alpha1 "github.com/trussiumhq/trussium-operator/api/v1alpha1"
+)
+
+// TrussiumSandboxReconciler reconciles a TrussiumSandbox object.
+type TrussiumSandboxReconciler struct {
+	client.Client
+	Scheme *runtime.Scheme
+}
+
+// Reconcile ensures the isolated Pod, Service, and optional NetworkPolicy exist for a TrussiumSandbox.
+func (r *TrussiumSandboxReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
+	var sbx runtimev1alpha1.TrussiumSandbox
+	if err := r.Get(ctx, req.NamespacedName, &sbx); err != nil {
+		return ctrl.Result{}, client.IgnoreNotFound(err)
+	}
+
+	if sbx.Spec.IdleTimeoutSeconds > 0 {
+		idleCutoff := sbx.CreationTimestamp.Add(time.Duration(sbx.Spec.IdleTimeoutSeconds) * time.Second)
+		if time.Now().After(idleCutoff) {
+			sbx.Status.Phase = "Terminated"
+			_ = r.Status().Update(ctx, &sbx)
+			_ = r.Delete(ctx, &sbx)
+			return ctrl.Result{}, nil
+		}
+	}
+
+	labels := map[string]string{
+		"app.kubernetes.io/name":       "trussium-sandbox",
+		"app.kubernetes.io/instance":   sbx.Name,
+		"trussium.io/project-id":       sbx.Spec.ProjectID,
+	}
+
+	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: sbx.Name, Namespace: sbx.Namespace}}
+	if _, err := controllerutil.CreateOrUpdate(ctx, r.Client, pod, func() error {
+		pod.Labels = labels
+		if len(pod.Spec.Containers) == 0 {
+			pod.Spec.Containers = []corev1.Container{{
+				Name:  "sandbox",
+				Image: "ghcr.io/trussiumhq/trussium-mcp-sandbox:latest",
+				Ports: []corev1.ContainerPort{{ContainerPort: 8080}},
+				Env: []corev1.EnvVar{
+					{Name: "SANDBOX_NODE_ID", Value: sbx.Name},
+					{Name: "SANDBOX_PROJECT_ID", Value: sbx.Spec.ProjectID},
+				},
+			}}
+		}
+		return controllerutil.SetControllerReference(&sbx, pod, r.Scheme)
+	}); err != nil {
+		return ctrl.Result{}, err
+	}
+
+	svc := &corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: sbx.Name, Namespace: sbx.Namespace}}
+	if _, err := controllerutil.CreateOrUpdate(ctx, r.Client, svc, func() error {
+		svc.Labels = labels
+		svc.Spec.Selector = labels
+		svc.Spec.Ports = []corev1.ServicePort{{
+			Port:       8080,
+			TargetPort: intstr.FromInt(8080),
+		}}
+		return controllerutil.SetControllerReference(&sbx, svc, r.Scheme)
+	}); err != nil {
+		return ctrl.Result{}, err
+	}
+
+	if sbx.Spec.EnforceNetworkPolicy {
+		np := &networkingv1.NetworkPolicy{ObjectMeta: metav1.ObjectMeta{Name: sbx.Name, Namespace: sbx.Namespace}}
+		if _, err := controllerutil.CreateOrUpdate(ctx, r.Client, np, func() error {
+			np.Labels = labels
+			np.Spec.PodSelector = metav1.LabelSelector{MatchLabels: labels}
+			np.Spec.PolicyTypes = []networkingv1.PolicyType{networkingv1.PolicyTypeIngress}
+			np.Spec.Ingress = []networkingv1.NetworkPolicyIngressRule{{
+				Ports: []networkingv1.NetworkPolicyPort{{Port: &intstr.IntOrString{Type: intstr.Int, IntVal: 8080}}},
+			}}
+			return controllerutil.SetControllerReference(&sbx, np, r.Scheme)
+		}); err != nil {
+			return ctrl.Result{}, err
+		}
+	}
+
+	sbx.Status.Phase = "Ready"
+	sbx.Status.EndpointURL = fmt.Sprintf("http://%s.%s.svc.cluster.local:8080/v1/mcp", sbx.Name, sbx.Namespace)
+	if err := r.Status().Update(ctx, &sbx); err != nil && !errors.IsNotFound(err) {
+		return ctrl.Result{}, err
+	}
+	return ctrl.Result{}, nil
+}
+
+// SetupWithManager sets up the controller with the Manager.
+func (r *TrussiumSandboxReconciler) SetupWithManager(mgr ctrl.Manager) error {
+	return ctrl.NewControllerManagedBy(mgr).
+		For(&runtimev1alpha1.TrussiumSandbox{}).
+		Owns(&corev1.Pod{}).
+		Owns(&corev1.Service{}).
+		Complete(r)
+}
