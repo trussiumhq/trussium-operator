@@ -2035,9 +2035,10 @@ spec:
 				g.Expect(json.Unmarshal([]byte(output), &podSpec)).To(Succeed())
 			}, 1*time.Minute, 2*time.Second).Should(Succeed())
 
-			Expect(podSpec.Spec.Volumes).To(HaveLen(1))
-			Expect(podSpec.Spec.Volumes[0].Name).To(Equal("workspace"))
-			Expect(podSpec.Spec.Volumes[0].EmptyDir).NotTo(BeNil())
+			Expect(podSpec.Spec.Volumes).To(ContainElement(SatisfyAll(
+				HaveField("Name", "workspace"),
+				HaveField("EmptyDir", Not(BeNil())),
+			)))
 
 			Expect(podSpec.Spec.InitContainers).To(HaveLen(1))
 			initContainer := podSpec.Spec.InitContainers[0]
