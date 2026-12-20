@@ -1931,6 +1931,174 @@ spec:
 			Expect(output).To(Equal("Unschedulable"))
 		})
 
+		It("should reconcile TrussiumSandbox with git-clone init container, Service, NetworkPolicy, and clean up on deletion", func() {
+			const (
+				sandboxNamespace = "trussium-sandbox-e2e"
+				sandboxName      = "e2e-sandbox"
+				secretName       = "sandbox-git-token"
+				secretKey        = "token"
+				projectID        = "proj-e2e"
+				repoURL          = "https://github.com/trussiumhq/trussium-operator.git"
+				branch           = "main"
+			)
+
+			By("creating an isolated namespace for the TrussiumSandbox E2E test")
+			cmd := exec.Command("kubectl", "create", "ns", sandboxNamespace)
+			_, err := utils.Run(cmd)
+			Expect(err).NotTo(HaveOccurred(), "Failed to create sandbox E2E namespace")
+			DeferCleanup(func() {
+				cleanupCmd := exec.Command("kubectl", "delete", "ns", sandboxNamespace, "--ignore-not-found", "--wait=false")
+				_, _ = utils.Run(cleanupCmd)
+			})
+
+			By("creating the Git token Secret referenced by gitTokenSecretRef")
+			secretManifest := fmt.Sprintf(`apiVersion: v1
+kind: Secret
+metadata:
+  name: %s
+  namespace: %s
+type: Opaque
+stringData:
+  %s: dummy-e2e-token
+`, secretName, sandboxNamespace, secretKey)
+			cmd = exec.Command("kubectl", "apply", "-f", "-")
+			cmd.Stdin = strings.NewReader(secretManifest)
+			_, err = utils.Run(cmd)
+			Expect(err).NotTo(HaveOccurred(), "Failed to create git token Secret")
+
+			By("creating the TrussiumSandbox CR")
+			sandboxManifest := fmt.Sprintf(`apiVersion: runtime.trussium.io/v1alpha1
+kind: TrussiumSandbox
+metadata:
+  name: %s
+  namespace: %s
+spec:
+  projectId: %s
+  repoUrl: %s
+  branch: %s
+  gitTokenSecretRef:
+    name: %s
+    key: %s
+  enforceNetworkPolicy: true
+`, sandboxName, sandboxNamespace, projectID, repoURL, branch, secretName, secretKey)
+			cmd = exec.Command("kubectl", "apply", "-f", "-")
+			cmd.Stdin = strings.NewReader(sandboxManifest)
+			_, err = utils.Run(cmd)
+			Expect(err).NotTo(HaveOccurred(), "Failed to create TrussiumSandbox CR")
+
+			By("waiting for TrussiumSandbox status to become Ready with endpointUrl")
+			expectedEndpoint := fmt.Sprintf("http://%s.%s.svc.cluster.local:8080/v1/mcp", sandboxName, sandboxNamespace)
+			Eventually(func(g Gomega) {
+				cmd := exec.Command("kubectl", "get", "trussiumsandbox", sandboxName, "-n", sandboxNamespace, "-o", "jsonpath={.status.phase},{.status.endpointUrl}")
+				output, err := utils.Run(cmd)
+				g.Expect(err).NotTo(HaveOccurred())
+				g.Expect(output).To(Equal("Ready," + expectedEndpoint))
+			}, 2*time.Minute, 2*time.Second).Should(Succeed())
+
+			By("verifying the sandbox Pod has git-clone init container, /workspace mount, and GIT_TOKEN SecretKeyRef")
+			var podSpec struct {
+				Spec struct {
+					Volumes []struct {
+						Name     string         `json:"name"`
+						EmptyDir map[string]any `json:"emptyDir"`
+					} `json:"volumes"`
+					InitContainers []struct {
+						Name         string `json:"name"`
+						VolumeMounts []struct {
+							Name      string `json:"name"`
+							MountPath string `json:"mountPath"`
+						} `json:"volumeMounts"`
+						Env []struct {
+							Name      string `json:"name"`
+							Value     string `json:"value"`
+							ValueFrom *struct {
+								SecretKeyRef *struct {
+									Name string `json:"name"`
+									Key  string `json:"key"`
+								} `json:"secretKeyRef"`
+							} `json:"valueFrom"`
+						} `json:"env"`
+					} `json:"initContainers"`
+					Containers []struct {
+						Name         string `json:"name"`
+						VolumeMounts []struct {
+							Name      string `json:"name"`
+							MountPath string `json:"mountPath"`
+						} `json:"volumeMounts"`
+					} `json:"containers"`
+				} `json:"spec"`
+			}
+			Eventually(func(g Gomega) {
+				cmd := exec.Command("kubectl", "get", "pod", sandboxName, "-n", sandboxNamespace, "-o", "json")
+				output, err := utils.Run(cmd)
+				g.Expect(err).NotTo(HaveOccurred())
+				g.Expect(json.Unmarshal([]byte(output), &podSpec)).To(Succeed())
+			}, 1*time.Minute, 2*time.Second).Should(Succeed())
+
+			Expect(podSpec.Spec.Volumes).To(ContainElement(SatisfyAll(
+				HaveField("Name", "workspace"),
+				HaveField("EmptyDir", Not(BeNil())),
+			)))
+
+			Expect(podSpec.Spec.InitContainers).To(HaveLen(1))
+			initContainer := podSpec.Spec.InitContainers[0]
+			Expect(initContainer.Name).To(Equal("git-clone"))
+			Expect(initContainer.VolumeMounts).To(ContainElement(SatisfyAll(
+				HaveField("Name", "workspace"),
+				HaveField("MountPath", "/workspace"),
+			)))
+
+			envMap := make(map[string]string)
+			var gitTokenSecretName, gitTokenSecretKey string
+			for _, envVar := range initContainer.Env {
+				if envVar.Name == "GIT_TOKEN" && envVar.ValueFrom != nil && envVar.ValueFrom.SecretKeyRef != nil {
+					gitTokenSecretName = envVar.ValueFrom.SecretKeyRef.Name
+					gitTokenSecretKey = envVar.ValueFrom.SecretKeyRef.Key
+					continue
+				}
+				envMap[envVar.Name] = envVar.Value
+			}
+			Expect(envMap).To(HaveKeyWithValue("REPO_URL", repoURL))
+			Expect(envMap).To(HaveKeyWithValue("GIT_BRANCH", branch))
+			Expect(gitTokenSecretName).To(Equal(secretName))
+			Expect(gitTokenSecretKey).To(Equal(secretKey))
+
+			Expect(podSpec.Spec.Containers).To(HaveLen(1))
+			Expect(podSpec.Spec.Containers[0].Name).To(Equal("sandbox"))
+			Expect(podSpec.Spec.Containers[0].VolumeMounts).To(ContainElement(SatisfyAll(
+				HaveField("Name", "workspace"),
+				HaveField("MountPath", "/workspace"),
+			)))
+
+			By("verifying the sandbox Service exists with port 8080 and matching selector")
+			Eventually(func(g Gomega) {
+				cmd := exec.Command("kubectl", "get", "service", sandboxName, "-n", sandboxNamespace, "-o", "jsonpath={.spec.ports[0].port},{.spec.ports[0].targetPort},{.spec.selector.app\\.kubernetes\\.io/instance}")
+				output, err := utils.Run(cmd)
+				g.Expect(err).NotTo(HaveOccurred())
+				g.Expect(output).To(Equal("8080,8080," + sandboxName))
+			}, 1*time.Minute, 2*time.Second).Should(Succeed())
+
+			By("verifying the sandbox NetworkPolicy exists with ingress on port 8080")
+			Eventually(func(g Gomega) {
+				cmd := exec.Command("kubectl", "get", "networkpolicy", sandboxName, "-n", sandboxNamespace, "-o", "jsonpath={.spec.podSelector.matchLabels.app\\.kubernetes\\.io/instance},{.spec.policyTypes[0]},{.spec.ingress[0].ports[0].port}")
+				output, err := utils.Run(cmd)
+				g.Expect(err).NotTo(HaveOccurred())
+				g.Expect(output).To(Equal(sandboxName + ",Ingress,8080"))
+			}, 1*time.Minute, 2*time.Second).Should(Succeed())
+
+			By("deleting the TrussiumSandbox CR and verifying owned resources are cleaned up")
+			cmd = exec.Command("kubectl", "delete", "trussiumsandbox", sandboxName, "-n", sandboxNamespace)
+			_, err = utils.Run(cmd)
+			Expect(err).NotTo(HaveOccurred(), "Failed to delete TrussiumSandbox CR")
+
+			Eventually(func(g Gomega) {
+				cmd := exec.Command("kubectl", "get", "pod,service,networkpolicy", sandboxName, "-n", sandboxNamespace, "--ignore-not-found", "-o", "name")
+				output, err := utils.Run(cmd)
+				g.Expect(err).NotTo(HaveOccurred())
+				g.Expect(strings.TrimSpace(output)).To(BeEmpty())
+			}, 2*time.Minute, 2*time.Second).Should(Succeed())
+		})
+
 		// +kubebuilder:scaffold:e2e-webhooks-checks
 	})
 })
