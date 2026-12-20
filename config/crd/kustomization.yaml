@@ -3,6 +3,7 @@
 # It should be run by config/default
 resources:
 - bases/runtime.trussium.io_trussiumruntimes.yaml
+- bases/runtime.trussium.io_trussiumsandboxes.yaml
 # +kubebuilder:scaffold:crdkustomizeresource
 
 patches:
