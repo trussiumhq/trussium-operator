@@ -56,10 +56,10 @@ func mcpSandboxSelectorLabels(runtimeResource *runtimev1alpha1.TrussiumRuntime) 
 
 func mcpSandboxLabels(runtimeResource *runtimev1alpha1.TrussiumRuntime) map[string]string {
 	return map[string]string{
-		labelAppName:                   "trussium-mcp-sandbox",
-		labelAppInstance:               runtimeResource.Name,
-		"app.kubernetes.io/component":  "mcp-sandbox",
-		"app.kubernetes.io/managed-by": "trussium-operator",
+		labelAppName:      "trussium-mcp-sandbox",
+		labelAppInstance:  runtimeResource.Name,
+		labelAppComponent: "mcp-sandbox",
+		labelAppManagedBy: managedByOperator,
 	}
 }
 
@@ -198,7 +198,7 @@ func buildMCPSandboxDeployment(runtimeResource *runtimev1alpha1.TrussiumRuntime)
 							SecurityContext: &corev1.SecurityContext{
 								AllowPrivilegeEscalation: ptr.To(false),
 								Capabilities: &corev1.Capabilities{
-									Drop: []corev1.Capability{"ALL"},
+									Drop: []corev1.Capability{capabilityAll},
 								},
 							},
 							Ports: []corev1.ContainerPort{

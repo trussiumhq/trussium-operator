@@ -52,10 +52,10 @@ func harnessSelectorLabels(runtimeResource *runtimev1alpha1.TrussiumRuntime) map
 
 func harnessLabels(runtimeResource *runtimev1alpha1.TrussiumRuntime) map[string]string {
 	return map[string]string{
-		labelAppName:                   "trussium-agent-harness",
-		labelAppInstance:               runtimeResource.Name,
-		"app.kubernetes.io/component":  "harness",
-		"app.kubernetes.io/managed-by": "trussium-operator",
+		labelAppName:      "trussium-agent-harness",
+		labelAppInstance:  runtimeResource.Name,
+		labelAppComponent: "harness",
+		labelAppManagedBy: managedByOperator,
 	}
 }
 
@@ -180,7 +180,7 @@ func buildHarnessDeployment(runtimeResource *runtimev1alpha1.TrussiumRuntime) *a
 								AllowPrivilegeEscalation: ptr.To(false),
 								ReadOnlyRootFilesystem:   ptr.To(true),
 								Capabilities: &corev1.Capabilities{
-									Drop: []corev1.Capability{"ALL"},
+									Drop: []corev1.Capability{capabilityAll},
 								},
 							},
 							Ports: []corev1.ContainerPort{

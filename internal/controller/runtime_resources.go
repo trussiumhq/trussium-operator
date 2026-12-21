@@ -37,8 +37,12 @@ import (
 )
 
 const (
-	labelAppName     = "app.kubernetes.io/name"
-	labelAppInstance = "app.kubernetes.io/instance"
+	labelAppName      = "app.kubernetes.io/name"
+	labelAppInstance  = "app.kubernetes.io/instance"
+	labelAppComponent = "app.kubernetes.io/component"
+	labelAppManagedBy = "app.kubernetes.io/managed-by"
+	managedByOperator = "trussium-operator"
+	capabilityAll     = corev1.Capability("ALL")
 
 	runtimeContainerName = "trussium"
 	runtimeHTTPPortName  = "http"
@@ -77,10 +81,10 @@ func runtimeLabels(
 	runtimeResource *runtimev1alpha1.TrussiumRuntime,
 ) map[string]string {
 	return map[string]string{
-		labelAppName:                   runtimeContainerName,
-		labelAppInstance:               runtimeResource.Name,
-		"app.kubernetes.io/component":  "runtime",
-		"app.kubernetes.io/managed-by": "trussium-operator",
+		labelAppName:      runtimeContainerName,
+		labelAppInstance:  runtimeResource.Name,
+		labelAppComponent: "runtime",
+		labelAppManagedBy: managedByOperator,
 	}
 }
 
@@ -518,7 +522,7 @@ func buildDeployment(
 								AllowPrivilegeEscalation: ptr.To(false),
 								ReadOnlyRootFilesystem:   ptr.To(true),
 								Capabilities: &corev1.Capabilities{
-									Drop: []corev1.Capability{"ALL"},
+									Drop: []corev1.Capability{capabilityAll},
 								},
 							},
 

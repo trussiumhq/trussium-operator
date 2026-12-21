@@ -44,8 +44,8 @@ func findEnvVar(env []corev1.EnvVar, name string) (corev1.EnvVar, bool) {
 	return corev1.EnvVar{}, false
 }
 
-func TestBuildHarnessResources(t *testing.T) {
-	rt := &runtimev1alpha1.TrussiumRuntime{
+func newTestHarnessRuntime() *runtimev1alpha1.TrussiumRuntime {
+	return &runtimev1alpha1.TrussiumRuntime{
 		ObjectMeta: metav1.ObjectMeta{Name: testTrussiumRuntimeName, Namespace: testTrussiumNamespace},
 		Spec: runtimev1alpha1.TrussiumRuntimeSpec{
 			Harness: &runtimev1alpha1.HarnessSpec{
@@ -64,8 +64,10 @@ func TestBuildHarnessResources(t *testing.T) {
 			},
 		},
 	}
+}
 
-	dep := buildHarnessDeployment(rt)
+func TestBuildHarnessDeploymentSecurityAndProbes(t *testing.T) {
+	dep := buildHarnessDeployment(newTestHarnessRuntime())
 	if dep.Name != testHarnessName {
 		t.Fatalf("expected %s deployment, got %q", testHarnessName, dep.Name)
 	}
@@ -79,20 +81,19 @@ func TestBuildHarnessResources(t *testing.T) {
 	if c.Image != harnessDefaultRepo+":"+harnessDefaultTag {
 		t.Fatalf("expected default harness image %s:%s, got %q", harnessDefaultRepo, harnessDefaultTag, c.Image)
 	}
-	if c.SecurityContext == nil ||
-		c.SecurityContext.AllowPrivilegeEscalation == nil || *c.SecurityContext.AllowPrivilegeEscalation ||
-		c.SecurityContext.ReadOnlyRootFilesystem == nil || !*c.SecurityContext.ReadOnlyRootFilesystem {
-		t.Fatalf("expected allowPrivilegeEscalation=false and readOnlyRootFilesystem=true, got %+v", c.SecurityContext)
+	sc := c.SecurityContext
+	if sc == nil || sc.AllowPrivilegeEscalation == nil || *sc.AllowPrivilegeEscalation ||
+		sc.ReadOnlyRootFilesystem == nil || !*sc.ReadOnlyRootFilesystem {
+		t.Fatalf("expected allowPrivilegeEscalation=false and readOnlyRootFilesystem=true, got %+v", sc)
 	}
-	if c.SecurityContext.Capabilities == nil || len(c.SecurityContext.Capabilities.Drop) != 1 || c.SecurityContext.Capabilities.Drop[0] != "ALL" {
-		t.Fatalf("expected capabilities.drop=[ALL], got %+v", c.SecurityContext.Capabilities)
+	if sc.Capabilities == nil || len(sc.Capabilities.Drop) != 1 || sc.Capabilities.Drop[0] != capabilityAll {
+		t.Fatalf("expected capabilities.drop=[ALL], got %+v", sc.Capabilities)
 	}
 
-	if c.LivenessProbe == nil || c.LivenessProbe.HTTPGet == nil || c.LivenessProbe.HTTPGet.Path != healthLivePath || c.LivenessProbe.HTTPGet.Port.IntVal != harnessHTTPPort {
-		t.Fatalf("unexpected liveness probe: %+v", c.LivenessProbe)
-	}
-	if c.ReadinessProbe == nil || c.ReadinessProbe.HTTPGet == nil || c.ReadinessProbe.HTTPGet.Path != healthLivePath || c.ReadinessProbe.HTTPGet.Port.IntVal != harnessHTTPPort {
-		t.Fatalf("unexpected readiness probe: %+v", c.ReadinessProbe)
+	for _, probe := range []*corev1.Probe{c.LivenessProbe, c.ReadinessProbe} {
+		if probe == nil || probe.HTTPGet == nil || probe.HTTPGet.Path != healthLivePath || probe.HTTPGet.Port.IntVal != harnessHTTPPort {
+			t.Fatalf("unexpected probe: %+v", probe)
+		}
 	}
 
 	mountPaths := make(map[string]bool)
@@ -102,27 +103,33 @@ func TestBuildHarnessResources(t *testing.T) {
 	if !mountPaths[harnessDataMount] || !mountPaths[harnessTmpMount] {
 		t.Fatalf("expected mounts at %s and %s, got %+v", harnessDataMount, harnessTmpMount, c.VolumeMounts)
 	}
+}
 
-	if env, ok := findEnvVar(c.Env, "TRUSSIUM_URL"); !ok || env.Value != "http://demo.trussium-system.svc.cluster.local:9000" {
-		t.Fatalf("unexpected TRUSSIUM_URL env: %+v (ok=%t)", env, ok)
-	}
-	if env, ok := findEnvVar(c.Env, "TRUSSIUM_HARNESS_DB"); !ok || env.Value != harnessDBPath {
-		t.Fatalf("unexpected TRUSSIUM_HARNESS_DB env: %+v (ok=%t)", env, ok)
-	}
-	if env, ok := findEnvVar(c.Env, "TRUSSIUM_CODING_MODEL"); !ok || env.Value != "qwen2.5-coder:32b" {
-		t.Fatalf("unexpected TRUSSIUM_CODING_MODEL env: %+v (ok=%t)", env, ok)
-	}
-	if env, ok := findEnvVar(c.Env, "TRUSSIUM_VISION_MODEL"); !ok || env.Value != "llama3.2-vision:11b" {
-		t.Fatalf("unexpected TRUSSIUM_VISION_MODEL env: %+v (ok=%t)", env, ok)
-	}
-	if env, ok := findEnvVar(c.Env, "MCP_SANDBOX_URL"); !ok || env.Value != "http://demo-mcp-sandbox.trussium-system.svc.cluster.local:8088" {
-		t.Fatalf("unexpected MCP_SANDBOX_URL env: %+v (ok=%t)", env, ok)
-	}
-	if env, ok := findEnvVar(c.Env, "MCP_SANDBOX_TOKEN"); !ok || env.ValueFrom == nil || env.ValueFrom.SecretKeyRef == nil ||
-		env.ValueFrom.SecretKeyRef.Name != "custom-sandbox-secret" || env.ValueFrom.SecretKeyRef.Key != "api-token" {
-		t.Fatalf("unexpected MCP_SANDBOX_TOKEN env: %+v (ok=%t)", env, ok)
-	}
+func TestBuildHarnessDeploymentEnv(t *testing.T) {
+	dep := buildHarnessDeployment(newTestHarnessRuntime())
+	env := dep.Spec.Template.Spec.Containers[0].Env
 
+	expected := map[string]string{
+		"TRUSSIUM_URL":          "http://demo.trussium-system.svc.cluster.local:9000",
+		"TRUSSIUM_HARNESS_DB":   harnessDBPath,
+		"TRUSSIUM_CODING_MODEL": "qwen2.5-coder:32b",
+		"TRUSSIUM_VISION_MODEL": "llama3.2-vision:11b",
+		"MCP_SANDBOX_URL":       "http://demo-mcp-sandbox.trussium-system.svc.cluster.local:8088",
+	}
+	for k, want := range expected {
+		if got, ok := findEnvVar(env, k); !ok || got.Value != want {
+			t.Fatalf("expected %s=%q, got %+v (ok=%t)", k, want, got, ok)
+		}
+	}
+	tokenEnv, ok := findEnvVar(env, "MCP_SANDBOX_TOKEN")
+	if !ok || tokenEnv.ValueFrom == nil || tokenEnv.ValueFrom.SecretKeyRef == nil ||
+		tokenEnv.ValueFrom.SecretKeyRef.Name != "custom-sandbox-secret" || tokenEnv.ValueFrom.SecretKeyRef.Key != "api-token" {
+		t.Fatalf("unexpected MCP_SANDBOX_TOKEN env: %+v (ok=%t)", tokenEnv, ok)
+	}
+}
+
+func TestBuildHarnessServiceAndNetworkPolicy(t *testing.T) {
+	rt := newTestHarnessRuntime()
 	svc := buildHarnessService(rt)
 	if svc.Name != testHarnessName || svc.Spec.Ports[0].Port != 8888 {
 		t.Fatalf("expected service %s on port 8888, got %s:%d", testHarnessName, svc.Name, svc.Spec.Ports[0].Port)
