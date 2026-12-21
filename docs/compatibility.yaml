@@ -1,5 +1,5 @@
 schemaVersion: 1
-lastValidated: "2026-12-16"
+lastValidated: "2026-12-21"
 operator:
   version: v1.0.5
   chartVersion: 1.0.5
@@ -37,18 +37,27 @@ runtime:
     - version: v1.41.0
       imageTag: 1.41.0
       status: validated
+    - version: v1.42.0
+      imageTag: 1.42.0
+      status: validated
+    - version: v1.43.0
+      imageTag: 1.43.0
+      status: validated
+    - version: v1.43.1
+      imageTag: 1.43.1
+      status: validated
 chart:
   repository: trussiumhq/trussium-helm
   chart: trussium
   version: v1.3.1
   runtimeAppVersion: v1.27.0
-  validatedRuntimeOverride: 1.41.0
+  validatedRuntimeOverride: 1.43.1
 kubernetes:
   minimumVersion: ">=1.25"
 upgrade:
   runtimeImageTransition:
     from: 1.27.0
-    to: 1.41.0
+    to: 1.43.1
     rollbackTo: 1.27.0
   operatorChartTransition:
     from: 1.0.4
