@@ -97,6 +97,147 @@ spec:
                 x-kubernetes-validations:
                 - message: maxReplicas must be greater than or equal to minReplicas
                   rule: self.maxReplicas >= self.minReplicas
+              harness:
+                description: Harness configures an optional containerized trussium-agent-harness
+                  deployment.
+                properties:
+                  codingModel:
+                    description: CodingModel optionally sets TRUSSIUM_CODING_MODEL
+                      on the agent harness container.
+                    maxLength: 255
+                    type: string
+                  enabled:
+                    description: Enabled deploys trussium-agent-harness alongside
+                      the Trussium runtime when true.
+                    type: boolean
+                  image:
+                    description: Image overrides the agent harness container image
+                      (defaults to ghcr.io/trussiumhq/trussium-agent-harness:v0.48.0).
+                    properties:
+                      digest:
+                        description: |-
+                          Digest is a SHA-256 OCI image digest.
+
+                          Exactly one of tag or digest must be supplied.
+                        pattern: ^sha256:[a-f0-9]{64}$
+                        type: string
+                      pullPolicy:
+                        default: IfNotPresent
+                        description: PullPolicy controls when Kubernetes pulls the
+                          runtime image.
+                        enum:
+                        - Always
+                        - IfNotPresent
+                        - Never
+                        type: string
+                      repository:
+                        description: |-
+                          Repository is the container image repository without a tag or digest.
+
+                          Example: ghcr.io/trussiumhq/trussium
+                        maxLength: 255
+                        minLength: 1
+                        pattern: ^[A-Za-z0-9][A-Za-z0-9._:/-]*$
+                        type: string
+                      tag:
+                        description: |-
+                          Tag is an immutable or versioned image tag.
+
+                          Exactly one of tag or digest must be supplied.
+                        maxLength: 128
+                        minLength: 1
+                        pattern: ^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$
+                        type: string
+                    required:
+                    - repository
+                    type: object
+                    x-kubernetes-validations:
+                    - message: exactly one of tag or digest must be specified
+                      rule: has(self.tag) != has(self.digest)
+                  networkPolicy:
+                    description: NetworkPolicy configures optional NetworkPolicy isolation
+                      for agent harness Pods.
+                    properties:
+                      enabled:
+                        default: true
+                        description: Enabled creates a NetworkPolicy isolating the
+                          agent harness when true (default true).
+                        type: boolean
+                    type: object
+                  port:
+                    default: 8787
+                    description: Port configures the ClusterIP Service port exposed
+                      for the agent harness (default 8787).
+                    format: int32
+                    maximum: 65535
+                    minimum: 1
+                    type: integer
+                  resources:
+                    description: Resources defines compute resource requirements for
+                      the agent harness container.
+                    properties:
+                      claims:
+                        description: |-
+                          Claims lists the names of resources, defined in spec.resourceClaims,
+                          that are used by this container.
+
+                          This field depends on the
+                          DynamicResourceAllocation feature gate.
+
+                          This field is immutable. It can only be set for containers.
+                        items:
+                          description: ResourceClaim references one entry in PodSpec.ResourceClaims.
+                          properties:
+                            name:
+                              description: |-
+                                Name must match the name of one entry in pod.spec.resourceClaims of
+                                the Pod where this field is used. It makes that resource available
+                                inside a container.
+                              type: string
+                            request:
+                              description: |-
+                                Request is the name chosen for a request in the referenced claim.
+                                If empty, everything from the claim is made available, otherwise
+                                only the result of this request.
+                              type: string
+                          required:
+                          - name
+                          type: object
+                        type: array
+                        x-kubernetes-list-map-keys:
+                        - name
+                        x-kubernetes-list-type: map
+                      limits:
+                        additionalProperties:
+                          anyOf:
+                          - type: integer
+                          - type: string
+                          pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                          x-kubernetes-int-or-string: true
+                        description: |-
+                          Limits describes the maximum amount of compute resources allowed.
+                          More info: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
+                        type: object
+                      requests:
+                        additionalProperties:
+                          anyOf:
+                          - type: integer
+                          - type: string
+                          pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                          x-kubernetes-int-or-string: true
+                        description: |-
+                          Requests describes the minimum amount of compute resources required.
+                          If Requests is omitted for a container, it defaults to Limits if that is explicitly specified,
+                          otherwise to an implementation-defined value. Requests cannot exceed Limits.
+                          More info: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
+                        type: object
+                    type: object
+                  visionModel:
+                    description: VisionModel optionally sets TRUSSIUM_VISION_MODEL
+                      on the agent harness container.
+                    maxLength: 255
+                    type: string
+                type: object
               image:
                 description: Image selects the released Trussium runtime container
                   image.
@@ -6714,6 +6855,14 @@ spec:
               endpoint:
                 description: Endpoint is the internal Kubernetes Service endpoint
                   for the runtime.
+                type: string
+              harnessReady:
+                description: HarnessReady is true when the managed agent harness Deployment
+                  has at least one ready replica.
+                type: boolean
+              harnessUrl:
+                description: HarnessURL is the internal Kubernetes Service URL for
+                  the agent harness when enabled.
                 type: string
               lastSuccessfulImage:
                 description: |-

@@ -2099,6 +2099,133 @@ spec:
 			}, 2*time.Minute, 2*time.Second).Should(Succeed())
 		})
 
+		It("should reconcile TrussiumRuntime with harness and mcpSandbox enabled and clean up on disable", func() {
+			const (
+				harnessNamespace   = "trussium-harness-e2e"
+				harnessRuntimeName = "harness-smoke"
+				harnessResource    = harnessRuntimeName + "-harness"
+			)
+
+			By("creating an isolated namespace for the Harness E2E test")
+			cmd := exec.Command("kubectl", "create", "ns", harnessNamespace)
+			_, err := utils.Run(cmd)
+			Expect(err).NotTo(HaveOccurred(), "Failed to create harness E2E namespace")
+			DeferCleanup(func() {
+				cleanupCmd := exec.Command("kubectl", "delete", "ns", harnessNamespace, "--ignore-not-found", "--wait=false")
+				_, _ = utils.Run(cleanupCmd)
+			})
+
+			By("creating the TrussiumRuntime CR with harness and mcpSandbox enabled")
+			manifest := fmt.Sprintf(`apiVersion: runtime.trussium.io/v1alpha1
+kind: TrussiumRuntime
+metadata:
+  name: %s
+  namespace: %s
+spec:
+  replicas: 0
+  image:
+    repository: %s
+    tag: %s
+  provider:
+    type: openai
+    model: test-model
+  mcpSandbox:
+    enabled: true
+  harness:
+    enabled: true
+    codingModel: qwen2.5-coder:32b
+`, harnessRuntimeName, harnessNamespace, runtimeImageRepository, initialRuntimeImageTag)
+			cmd = exec.Command("kubectl", "apply", "-f", "-")
+			cmd.Stdin = strings.NewReader(manifest)
+			_, err = utils.Run(cmd)
+			Expect(err).NotTo(HaveOccurred(), "Failed to create TrussiumRuntime with harness enabled")
+
+			By("verifying <name>-harness Deployment, Service, and NetworkPolicy are reconciled")
+			Eventually(func(g Gomega) {
+				cmd := exec.Command("kubectl", "get", "deployment", harnessResource, "-n", harnessNamespace, "-o", "json")
+				output, err := utils.Run(cmd)
+				g.Expect(err).NotTo(HaveOccurred())
+
+				var dep struct {
+					Spec struct {
+						Template struct {
+							Spec struct {
+								Containers []struct {
+									Env []struct {
+										Name      string `json:"name"`
+										Value     string `json:"value"`
+										ValueFrom *struct {
+											SecretKeyRef *struct {
+												Name string `json:"name"`
+												Key  string `json:"key"`
+											} `json:"secretKeyRef"`
+										} `json:"valueFrom"`
+									} `json:"env"`
+								} `json:"containers"`
+							} `json:"spec"`
+						} `json:"template"`
+					} `json:"spec"`
+				}
+				g.Expect(json.Unmarshal([]byte(output), &dep)).To(Succeed())
+				g.Expect(dep.Spec.Template.Spec.Containers).To(HaveLen(1))
+
+				envMap := make(map[string]string)
+				var sandboxSecretName, sandboxSecretKey string
+				for _, envVar := range dep.Spec.Template.Spec.Containers[0].Env {
+					if envVar.Name == "MCP_SANDBOX_TOKEN" && envVar.ValueFrom != nil && envVar.ValueFrom.SecretKeyRef != nil {
+						sandboxSecretName = envVar.ValueFrom.SecretKeyRef.Name
+						sandboxSecretKey = envVar.ValueFrom.SecretKeyRef.Key
+						continue
+					}
+					envMap[envVar.Name] = envVar.Value
+				}
+				g.Expect(envMap).To(HaveKeyWithValue("TRUSSIUM_URL", fmt.Sprintf("http://%s.%s.svc.cluster.local:9000", harnessRuntimeName, harnessNamespace)))
+				g.Expect(envMap).To(HaveKeyWithValue("TRUSSIUM_HARNESS_DB", "/var/lib/trussium-harness/harness.db"))
+				g.Expect(envMap).To(HaveKeyWithValue("TRUSSIUM_CODING_MODEL", "qwen2.5-coder:32b"))
+				g.Expect(envMap).To(HaveKeyWithValue("MCP_SANDBOX_URL", fmt.Sprintf("http://%s-mcp-sandbox.%s.svc.cluster.local:8080", harnessRuntimeName, harnessNamespace)))
+				g.Expect(sandboxSecretName).To(Equal("trussium-mcp-sandbox"))
+				g.Expect(sandboxSecretKey).To(Equal("token"))
+			}, 2*time.Minute, 2*time.Second).Should(Succeed())
+
+			Eventually(func(g Gomega) {
+				cmd := exec.Command("kubectl", "get", "service", harnessResource, "-n", harnessNamespace, "-o", "jsonpath={.spec.ports[0].port}")
+				output, err := utils.Run(cmd)
+				g.Expect(err).NotTo(HaveOccurred())
+				g.Expect(output).To(Equal("8787"))
+			}, 1*time.Minute, 2*time.Second).Should(Succeed())
+
+			Eventually(func(g Gomega) {
+				cmd := exec.Command("kubectl", "get", "networkpolicy", harnessResource, "-n", harnessNamespace, "-o", "jsonpath={.spec.ingress[0].ports[0].port}")
+				output, err := utils.Run(cmd)
+				g.Expect(err).NotTo(HaveOccurred())
+				g.Expect(output).To(Equal("8787"))
+			}, 1*time.Minute, 2*time.Second).Should(Succeed())
+
+			Eventually(func(g Gomega) {
+				cmd := exec.Command("kubectl", "get", "trussiumruntime", harnessRuntimeName, "-n", harnessNamespace, "-o", "jsonpath={.status.harnessUrl}")
+				output, err := utils.Run(cmd)
+				g.Expect(err).NotTo(HaveOccurred())
+				g.Expect(output).To(Equal(fmt.Sprintf("http://%s.%s.svc.cluster.local:8787", harnessResource, harnessNamespace)))
+			}, 1*time.Minute, 2*time.Second).Should(Succeed())
+
+			By("disabling harness and verifying <name>-harness resources are cleaned up")
+			cmd = exec.Command("kubectl", "patch", "trussiumruntime", harnessRuntimeName, "-n", harnessNamespace, "--type=merge", "-p", `{"spec":{"harness":{"enabled":false}}}`)
+			_, err = utils.Run(cmd)
+			Expect(err).NotTo(HaveOccurred(), "Failed to disable harness")
+
+			Eventually(func(g Gomega) {
+				cmd := exec.Command("kubectl", "get", "deployment,service,networkpolicy", harnessResource, "-n", harnessNamespace, "--ignore-not-found", "-o", "name")
+				output, err := utils.Run(cmd)
+				g.Expect(err).NotTo(HaveOccurred())
+				g.Expect(strings.TrimSpace(output)).To(BeEmpty())
+			}, 2*time.Minute, 2*time.Second).Should(Succeed())
+
+			By("deleting the TrussiumRuntime CR")
+			cmd = exec.Command("kubectl", "delete", "trussiumruntime", harnessRuntimeName, "-n", harnessNamespace)
+			_, err = utils.Run(cmd)
+			Expect(err).NotTo(HaveOccurred(), "Failed to delete TrussiumRuntime CR")
+		})
+
 		// +kubebuilder:scaffold:e2e-webhooks-checks
 	})
 })

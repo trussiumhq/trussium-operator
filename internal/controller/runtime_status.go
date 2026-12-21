@@ -72,8 +72,10 @@ type referenceValidationResult struct {
 }
 
 type runtimeObservation struct {
-	Deployment *appsv1.Deployment
-	Service    *corev1.Service
+	Deployment        *appsv1.Deployment
+	Service           *corev1.Service
+	HarnessDeployment *appsv1.Deployment
+	HarnessService    *corev1.Service
 }
 
 func validReferenceValidation() referenceValidationResult {
@@ -206,6 +208,41 @@ func (r *TrussiumRuntimeReconciler) loadRuntimeObservation(
 		observation.Service = &service
 	}
 
+	if runtimeResource.Spec.Harness != nil && runtimeResource.Spec.Harness.Enabled {
+		harnessKey := client.ObjectKey{
+			Name:      harnessName(runtimeResource),
+			Namespace: runtimeResource.Namespace,
+		}
+
+		var harnessDeployment appsv1.Deployment
+		if err := r.Get(ctx, harnessKey, &harnessDeployment); err != nil {
+			if !apierrors.IsNotFound(err) {
+				return runtimeObservation{}, fmt.Errorf(
+					"get managed Harness Deployment %s/%s: %w",
+					harnessKey.Namespace,
+					harnessKey.Name,
+					err,
+				)
+			}
+		} else {
+			observation.HarnessDeployment = &harnessDeployment
+		}
+
+		var harnessService corev1.Service
+		if err := r.Get(ctx, harnessKey, &harnessService); err != nil {
+			if !apierrors.IsNotFound(err) {
+				return runtimeObservation{}, fmt.Errorf(
+					"get managed Harness Service %s/%s: %w",
+					harnessKey.Namespace,
+					harnessKey.Name,
+					err,
+				)
+			}
+		} else {
+			observation.HarnessService = &harnessService
+		}
+	}
+
 	return observation, nil
 }
 
@@ -327,6 +364,14 @@ func buildBaseRuntimeStatus(
 		observation.Deployment,
 	)
 	status.Endpoint = runtimeServiceEndpoint(observation.Service)
+	if runtimeResource.Spec.Harness != nil && runtimeResource.Spec.Harness.Enabled {
+		status.HarnessURL = runtimeServiceEndpoint(observation.HarnessService)
+		status.HarnessReady = observation.HarnessDeployment != nil &&
+			observation.HarnessDeployment.Status.ReadyReplicas > 0
+	} else {
+		status.HarnessURL = ""
+		status.HarnessReady = false
+	}
 
 	if observation.Deployment != nil {
 		status.ReadyReplicas =
