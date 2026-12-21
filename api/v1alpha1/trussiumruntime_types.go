@@ -466,6 +466,50 @@ type MCPSandboxSpec struct {
 	ApprovalState *MCPSandboxApprovalStateSpec `json:"approvalState,omitempty"`
 }
 
+// HarnessNetworkPolicySpec configures ingress/egress isolation for the agent harness.
+type HarnessNetworkPolicySpec struct {
+	// Enabled creates a NetworkPolicy isolating the agent harness when true (default true).
+	// +optional
+	// +kubebuilder:default=true
+	Enabled *bool `json:"enabled,omitempty"`
+}
+
+// HarnessSpec defines an optional containerized trussium-agent-harness deployment.
+type HarnessSpec struct {
+	// Enabled deploys trussium-agent-harness alongside the Trussium runtime when true.
+	// +optional
+	Enabled bool `json:"enabled,omitempty"`
+
+	// Image overrides the agent harness container image (defaults to ghcr.io/trussiumhq/trussium-agent-harness:v0.48.0).
+	// +optional
+	Image *RuntimeImageSpec `json:"image,omitempty"`
+
+	// Port configures the ClusterIP Service port exposed for the agent harness (default 8787).
+	// +optional
+	// +kubebuilder:default=8787
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=65535
+	Port *int32 `json:"port,omitempty"`
+
+	// CodingModel optionally sets TRUSSIUM_CODING_MODEL on the agent harness container.
+	// +optional
+	// +kubebuilder:validation:MaxLength=255
+	CodingModel string `json:"codingModel,omitempty"`
+
+	// VisionModel optionally sets TRUSSIUM_VISION_MODEL on the agent harness container.
+	// +optional
+	// +kubebuilder:validation:MaxLength=255
+	VisionModel string `json:"visionModel,omitempty"`
+
+	// Resources defines compute resource requirements for the agent harness container.
+	// +optional
+	Resources corev1.ResourceRequirements `json:"resources,omitempty"`
+
+	// NetworkPolicy configures optional NetworkPolicy isolation for agent harness Pods.
+	// +optional
+	NetworkPolicy *HarnessNetworkPolicySpec `json:"networkPolicy,omitempty"`
+}
+
 // TrussiumRuntimeSpec defines the desired state of a Trussium runtime.
 type TrussiumRuntimeSpec struct {
 	// Image selects the released Trussium runtime container image.
@@ -530,6 +574,10 @@ type TrussiumRuntimeSpec struct {
 	// MCPSandbox configures an optional containerized trussium-mcp-sandbox deployment.
 	// +optional
 	MCPSandbox *MCPSandboxSpec `json:"mcpSandbox,omitempty"`
+
+	// Harness configures an optional containerized trussium-agent-harness deployment.
+	// +optional
+	Harness *HarnessSpec `json:"harness,omitempty"`
 }
 
 // TrussiumRuntimeStatus defines the observed state of TrussiumRuntime.
@@ -565,6 +613,14 @@ type TrussiumRuntimeStatus struct {
 	// Endpoint is the internal Kubernetes Service endpoint for the runtime.
 	// +optional
 	Endpoint string `json:"endpoint,omitempty"`
+
+	// HarnessURL is the internal Kubernetes Service URL for the agent harness when enabled.
+	// +optional
+	HarnessURL string `json:"harnessUrl,omitempty"`
+
+	// HarnessReady is true when the managed agent harness Deployment has at least one ready replica.
+	// +optional
+	HarnessReady bool `json:"harnessReady,omitempty"`
 
 	// ModelServing reports the profile selected for provider traffic and the
 	// observed scheduling/readiness state for each configured serving workload.

@@ -333,6 +333,10 @@ func (r *TrussiumRuntimeReconciler) reconcileCoreResources(
 		return fmt.Errorf("reconcile MCPSandbox %s/%s: %w", runtimeResource.Namespace, runtimeResource.Name, err)
 	}
 
+	if err := r.reconcileHarness(ctx, runtimeResource); err != nil {
+		return fmt.Errorf("reconcile Harness %s/%s: %w", runtimeResource.Namespace, runtimeResource.Name, err)
+	}
+
 	return nil
 }
 
@@ -779,6 +783,59 @@ func (r *TrussiumRuntimeReconciler) reconcileMCPSandbox(
 	}
 
 	desiredNP := buildMCPSandboxNetworkPolicy(runtimeResource)
+	currentNP := &networkingv1.NetworkPolicy{ObjectMeta: metav1.ObjectMeta{Name: desiredNP.Name, Namespace: desiredNP.Namespace}}
+	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, currentNP, func() error {
+		currentNP.Labels = desiredNP.Labels
+		currentNP.Spec = desiredNP.Spec
+		return controllerutil.SetControllerReference(runtimeResource, currentNP, r.Scheme)
+	})
+	return err
+}
+
+func (r *TrussiumRuntimeReconciler) reconcileHarness(
+	ctx context.Context,
+	runtimeResource *runtimev1alpha1.TrussiumRuntime,
+) error {
+	name := harnessName(runtimeResource)
+	ns := runtimeResource.Namespace
+
+	if runtimeResource.Spec.Harness == nil || !runtimeResource.Spec.Harness.Enabled {
+		if err := client.IgnoreNotFound(r.Delete(ctx, &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns}})); err != nil {
+			return err
+		}
+		if err := client.IgnoreNotFound(r.Delete(ctx, &corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns}})); err != nil {
+			return err
+		}
+		return client.IgnoreNotFound(r.Delete(ctx, &networkingv1.NetworkPolicy{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns}}))
+	}
+
+	desiredDep := buildHarnessDeployment(runtimeResource)
+	currentDep := &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: desiredDep.Name, Namespace: desiredDep.Namespace}}
+	if _, err := controllerutil.CreateOrUpdate(ctx, r.Client, currentDep, func() error {
+		currentDep.Labels = desiredDep.Labels
+		currentDep.Spec = desiredDep.Spec
+		return controllerutil.SetControllerReference(runtimeResource, currentDep, r.Scheme)
+	}); err != nil {
+		return err
+	}
+
+	desiredSvc := buildHarnessService(runtimeResource)
+	currentSvc := &corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: desiredSvc.Name, Namespace: desiredSvc.Namespace}}
+	if _, err := controllerutil.CreateOrUpdate(ctx, r.Client, currentSvc, func() error {
+		currentSvc.Labels = desiredSvc.Labels
+		currentSvc.Spec.Type = desiredSvc.Spec.Type
+		currentSvc.Spec.Selector = desiredSvc.Spec.Selector
+		currentSvc.Spec.Ports = desiredSvc.Spec.Ports
+		return controllerutil.SetControllerReference(runtimeResource, currentSvc, r.Scheme)
+	}); err != nil {
+		return err
+	}
+
+	if !harnessNetworkPolicyEnabled(runtimeResource.Spec.Harness) {
+		return client.IgnoreNotFound(r.Delete(ctx, &networkingv1.NetworkPolicy{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns}}))
+	}
+
+	desiredNP := buildHarnessNetworkPolicy(runtimeResource)
 	currentNP := &networkingv1.NetworkPolicy{ObjectMeta: metav1.ObjectMeta{Name: desiredNP.Name, Namespace: desiredNP.Namespace}}
 	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, currentNP, func() error {
 		currentNP.Labels = desiredNP.Labels
