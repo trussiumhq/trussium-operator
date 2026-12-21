@@ -88,10 +88,10 @@ func TestBuildHarnessResources(t *testing.T) {
 		t.Fatalf("expected capabilities.drop=[ALL], got %+v", c.SecurityContext.Capabilities)
 	}
 
-	if c.LivenessProbe == nil || c.LivenessProbe.HTTPGet == nil || c.LivenessProbe.HTTPGet.Path != harnessHealthPath || c.LivenessProbe.HTTPGet.Port.IntVal != harnessHTTPPort {
+	if c.LivenessProbe == nil || c.LivenessProbe.HTTPGet == nil || c.LivenessProbe.HTTPGet.Path != healthLivePath || c.LivenessProbe.HTTPGet.Port.IntVal != harnessHTTPPort {
 		t.Fatalf("unexpected liveness probe: %+v", c.LivenessProbe)
 	}
-	if c.ReadinessProbe == nil || c.ReadinessProbe.HTTPGet == nil || c.ReadinessProbe.HTTPGet.Path != harnessHealthPath || c.ReadinessProbe.HTTPGet.Port.IntVal != harnessHTTPPort {
+	if c.ReadinessProbe == nil || c.ReadinessProbe.HTTPGet == nil || c.ReadinessProbe.HTTPGet.Path != healthLivePath || c.ReadinessProbe.HTTPGet.Port.IntVal != harnessHTTPPort {
 		t.Fatalf("unexpected readiness probe: %+v", c.ReadinessProbe)
 	}
 

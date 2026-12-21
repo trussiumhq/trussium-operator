@@ -34,7 +34,6 @@ const (
 	harnessDefaultTag    = "v0.48.0"
 	harnessContainerName = "harness"
 	harnessHTTPPort      = int32(8787)
-	harnessHealthPath    = "/api/health"
 	harnessDataMount     = "/var/lib/trussium-harness"
 	harnessDBPath        = harnessDataMount + "/harness.db"
 	harnessTmpMount      = "/tmp"
@@ -141,7 +140,7 @@ func buildHarnessDeployment(runtimeResource *runtimev1alpha1.TrussiumRuntime) *a
 	probe := &corev1.Probe{
 		ProbeHandler: corev1.ProbeHandler{
 			HTTPGet: &corev1.HTTPGetAction{
-				Path: harnessHealthPath,
+				Path: healthLivePath,
 				Port: intstr.FromInt32(harnessHTTPPort),
 			},
 		},
