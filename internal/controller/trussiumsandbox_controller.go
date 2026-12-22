@@ -131,14 +131,37 @@ func (r *TrussiumSandboxReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 					MountPath: sandboxWorkspaceMountPath,
 				}}
 			}
+			sandboxEnv := []corev1.EnvVar{
+				{Name: "SANDBOX_NODE_ID", Value: sbx.Name},
+				{Name: "SANDBOX_PROJECT_ID", Value: sbx.Spec.ProjectID},
+			}
+			if sbx.Spec.TokenSecretRef != nil && sbx.Spec.TokenSecretRef.Name != "" && sbx.Spec.TokenSecretRef.Key != "" {
+				sandboxEnv = append(sandboxEnv, corev1.EnvVar{
+					Name: "MCP_SANDBOX_TOKEN",
+					ValueFrom: &corev1.EnvVarSource{
+						SecretKeyRef: &corev1.SecretKeySelector{
+							LocalObjectReference: corev1.LocalObjectReference{Name: sbx.Spec.TokenSecretRef.Name},
+							Key:                  sbx.Spec.TokenSecretRef.Key,
+						},
+					},
+				})
+			}
+			if sbx.Spec.ApprovalSecretRef != nil && sbx.Spec.ApprovalSecretRef.Name != "" && sbx.Spec.ApprovalSecretRef.Key != "" {
+				sandboxEnv = append(sandboxEnv, corev1.EnvVar{
+					Name: "SANDBOX_FLEET_APPROVAL_SECRET",
+					ValueFrom: &corev1.EnvVarSource{
+						SecretKeyRef: &corev1.SecretKeySelector{
+							LocalObjectReference: corev1.LocalObjectReference{Name: sbx.Spec.ApprovalSecretRef.Name},
+							Key:                  sbx.Spec.ApprovalSecretRef.Key,
+						},
+					},
+				})
+			}
 			pod.Spec.Containers = []corev1.Container{{
-				Name:  "sandbox",
-				Image: "ghcr.io/trussiumhq/trussium-mcp-sandbox:latest",
-				Ports: []corev1.ContainerPort{{ContainerPort: 8080}},
-				Env: []corev1.EnvVar{
-					{Name: "SANDBOX_NODE_ID", Value: sbx.Name},
-					{Name: "SANDBOX_PROJECT_ID", Value: sbx.Spec.ProjectID},
-				},
+				Name:         "sandbox",
+				Image:        "ghcr.io/trussiumhq/trussium-mcp-sandbox:latest",
+				Ports:        []corev1.ContainerPort{{ContainerPort: 8080}},
+				Env:          sandboxEnv,
 				VolumeMounts: volumeMounts,
 			}}
 		}
@@ -166,9 +189,24 @@ func (r *TrussiumSandboxReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 			np.Labels = labels
 			np.Spec.PodSelector = metav1.LabelSelector{MatchLabels: labels}
 			np.Spec.PolicyTypes = []networkingv1.PolicyType{networkingv1.PolicyTypeIngress}
-			np.Spec.Ingress = []networkingv1.NetworkPolicyIngressRule{{
-				Ports: []networkingv1.NetworkPolicyPort{{Port: &intstr.IntOrString{Type: intstr.Int, IntVal: 8080}}},
-			}}
+			tcp := corev1.ProtocolTCP
+			ingressRule := networkingv1.NetworkPolicyIngressRule{
+				Ports: []networkingv1.NetworkPolicyPort{{
+					Protocol: &tcp,
+					Port:     &intstr.IntOrString{Type: intstr.Int, IntVal: 8080},
+				}},
+			}
+			if sbx.Spec.HarnessRef != nil && sbx.Spec.HarnessRef.Name != "" {
+				ingressRule.From = []networkingv1.NetworkPolicyPeer{{
+					PodSelector: &metav1.LabelSelector{
+						MatchLabels: map[string]string{
+							"app.kubernetes.io/name":     "trussium-agent-harness",
+							"app.kubernetes.io/instance": sbx.Spec.HarnessRef.Name,
+						},
+					},
+				}}
+			}
+			np.Spec.Ingress = []networkingv1.NetworkPolicyIngressRule{ingressRule}
 			return controllerutil.SetControllerReference(&sbx, np, r.Scheme)
 		}); err != nil {
 			return ctrl.Result{}, err

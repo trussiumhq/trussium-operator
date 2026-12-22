@@ -27,6 +27,18 @@ type TrussiumSandboxSpec struct {
 
 	// EnforceNetworkPolicy restricts cross-tenant lateral traffic.
 	EnforceNetworkPolicy bool `json:"enforceNetworkPolicy,omitempty"`
+
+	// HarnessRef references the Trussium Harness instance allowed to connect to this sandbox.
+	// +optional
+	HarnessRef *NamedReference `json:"harnessRef,omitempty"`
+
+	// TokenSecretRef references the Secret key providing MCP_SANDBOX_TOKEN.
+	// +optional
+	TokenSecretRef *SecretKeyReference `json:"tokenSecretRef,omitempty"`
+
+	// ApprovalSecretRef references the Secret key providing SANDBOX_FLEET_APPROVAL_SECRET.
+	// +optional
+	ApprovalSecretRef *SecretKeyReference `json:"approvalSecretRef,omitempty"`
 }
 
 // TrussiumSandboxStatus defines the observed state of TrussiumSandbox.
