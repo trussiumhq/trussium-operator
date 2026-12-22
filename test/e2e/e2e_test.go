@@ -2332,10 +2332,12 @@ spec:
 					output, err := utils.Run(cmd)
 					g.Expect(err).NotTo(HaveOccurred())
 					var resp struct {
-						Online bool `json:"online"`
+						Node struct {
+							Online bool `json:"online"`
+						} `json:"node"`
 					}
 					g.Expect(json.Unmarshal([]byte(strings.TrimSpace(output)), &resp)).To(Succeed())
-					g.Expect(resp.Online).To(BeTrue(), "node test response: %s", output)
+					g.Expect(resp.Node.Online).To(BeTrue(), "node test response: %s", output)
 				}, 2*time.Minute, 2*time.Second).Should(Succeed())
 
 				By("deleting the Harness Pod and verifying the registered node persists after restart")
