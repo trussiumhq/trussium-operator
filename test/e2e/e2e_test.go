@@ -2315,7 +2315,7 @@ spec:
 				By("verifying GET /api/nodes returns the auto-registered MCP sandbox node without leaking secrets")
 				Eventually(func(g Gomega) {
 					podName := getHarnessPod(g)
-					cmd := exec.Command("kubectl", "exec", "-n", harnessNamespace, podName, "--",
+					cmd := exec.Command("kubectl", "exec", "-n", harnessNamespace, podName, "-c", "harness", "--",
 						"python", "-c", "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:8787/api/nodes').read().decode())")
 					output, err := utils.Run(cmd)
 					g.Expect(err).NotTo(HaveOccurred())
@@ -2328,7 +2328,7 @@ spec:
 				Eventually(func(g Gomega) {
 					podName := getHarnessPod(g)
 					py := fmt.Sprintf("import urllib.request; req=urllib.request.Request('http://127.0.0.1:8787/api/nodes/%s/test', method='POST'); print(urllib.request.urlopen(req).read().decode())", nodeID)
-					cmd := exec.Command("kubectl", "exec", "-n", harnessNamespace, podName, "--", "python", "-c", py)
+					cmd := exec.Command("kubectl", "exec", "-n", harnessNamespace, podName, "-c", "harness", "--", "python", "-c", py)
 					output, err := utils.Run(cmd)
 					g.Expect(err).NotTo(HaveOccurred())
 					var resp struct {
@@ -2359,7 +2359,7 @@ spec:
 
 				Eventually(func(g Gomega) {
 					podName := getHarnessPod(g)
-					cmd := exec.Command("kubectl", "exec", "-n", harnessNamespace, podName, "--",
+					cmd := exec.Command("kubectl", "exec", "-n", harnessNamespace, podName, "-c", "harness", "--",
 						"python", "-c", "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:8787/api/nodes').read().decode())")
 					output, err := utils.Run(cmd)
 					g.Expect(err).NotTo(HaveOccurred())
