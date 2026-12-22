@@ -105,6 +105,7 @@ func buildMCPSandboxDeployment(runtimeResource *runtimev1alpha1.TrussiumRuntime)
 
 	env := []corev1.EnvVar{
 		{Name: "WORKSPACE_ROOT", Value: mcpSandboxWorkspaceMount},
+		{Name: "SANDBOX_NODE_ID", Value: name},
 		{
 			Name: mcpSandboxTokenEnvName,
 			ValueFrom: &corev1.EnvVarSource{
