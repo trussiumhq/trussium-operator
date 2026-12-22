@@ -2,27 +2,36 @@ package controller
 
 import (
 	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	runtimev1alpha1 "github.com/trussiumhq/trussium-operator/api/v1alpha1"
 )
 
 const (
-	testSandboxName              = "sbx-test"
-	testSandboxRepoName          = "sbx-repo"
-	testSandboxDefaultBranchName = "sbx-default-branch"
-	testSandboxFleetName         = "sbx-fleet"
-	testSandboxTokenSecretName   = "sandbox-token"
+	testSandboxName               = "sbx-test"
+	testSandboxRepoName           = "sbx-repo"
+	testSandboxDefaultBranchName  = "sbx-default-branch"
+	testSandboxFleetName          = "sbx-fleet"
+	testSandboxAutoRegName        = "sbx-autoreg"
+	testSandboxHarnessName        = "my-harness"
+	testSandboxTokenSecretName    = "sandbox-token"
+	testSandboxApprovalSecretName = "sandbox-approval"
 )
 
 func newSandboxTestScheme() *runtime.Scheme {
@@ -242,13 +251,13 @@ func TestTrussiumSandboxReconcilerFleetWiring(t *testing.T) {
 		Spec: runtimev1alpha1.TrussiumSandboxSpec{
 			ProjectID:            "proj-fleet",
 			EnforceNetworkPolicy: true,
-			HarnessRef:           &runtimev1alpha1.NamedReference{Name: "my-harness"},
+			HarnessRef:           &runtimev1alpha1.NamedReference{Name: testSandboxHarnessName},
 			TokenSecretRef: &runtimev1alpha1.SecretKeyReference{
 				Name: testSandboxTokenSecretName,
 				Key:  mcpSandboxDefaultSecretKey,
 			},
 			ApprovalSecretRef: &runtimev1alpha1.SecretKeyReference{
-				Name: "sandbox-approval",
+				Name: testSandboxApprovalSecretName,
 				Key:  testSecretKey,
 			},
 		},
@@ -256,11 +265,29 @@ func TestTrussiumSandboxReconcilerFleetWiring(t *testing.T) {
 
 	cl := fake.NewClientBuilder().
 		WithScheme(scheme).
-		WithObjects(sbx).
+		WithObjects(sbx,
+			&corev1.Secret{
+				ObjectMeta: metav1.ObjectMeta{Name: testSandboxTokenSecretName, Namespace: testTrussiumNamespace},
+				Data:       map[string][]byte{mcpSandboxDefaultSecretKey: []byte("tok-fleet")},
+			},
+			&corev1.Secret{
+				ObjectMeta: metav1.ObjectMeta{Name: testSandboxApprovalSecretName, Namespace: testTrussiumNamespace},
+				Data:       map[string][]byte{testSecretKey: []byte("appr-fleet")},
+			},
+		).
 		WithStatusSubresource(sbx).
 		Build()
 
-	rec := &TrussiumSandboxReconciler{Client: cl, Scheme: scheme}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusCreated)
+	}))
+	defer srv.Close()
+
+	rec := &TrussiumSandboxReconciler{
+		Client:            cl,
+		Scheme:            scheme,
+		HarnessHTTPClient: rewriteHostClient(srv.URL),
+	}
 	if _, err := rec.Reconcile(context.Background(), ctrl.Request{
 		NamespacedName: types.NamespacedName{Name: testSandboxFleetName, Namespace: testTrussiumNamespace},
 	}); err != nil {
@@ -284,7 +311,7 @@ func TestTrussiumSandboxReconcilerFleetWiring(t *testing.T) {
 
 	approvalEnv, ok := envVarByName(sandboxEnv, envSandboxFleetApprovalSecret)
 	if !ok || approvalEnv.ValueFrom == nil || approvalEnv.ValueFrom.SecretKeyRef == nil ||
-		approvalEnv.ValueFrom.SecretKeyRef.Name != "sandbox-approval" || approvalEnv.ValueFrom.SecretKeyRef.Key != testSecretKey {
+		approvalEnv.ValueFrom.SecretKeyRef.Name != testSandboxApprovalSecretName || approvalEnv.ValueFrom.SecretKeyRef.Key != testSecretKey {
 		t.Fatalf("expected SANDBOX_FLEET_APPROVAL_SECRET from SecretKeyRef sandbox-approval/secret, got %+v (present=%v)", approvalEnv, ok)
 	}
 
@@ -304,7 +331,220 @@ func TestTrussiumSandboxReconcilerFleetWiring(t *testing.T) {
 	}
 	gotLabels := rule.From[0].PodSelector.MatchLabels
 	if gotLabels["app.kubernetes.io/name"] != harnessAppName ||
-		gotLabels["app.kubernetes.io/instance"] != "my-harness" {
+		gotLabels["app.kubernetes.io/instance"] != testSandboxHarnessName {
 		t.Fatalf("unexpected harness ingress peer labels: %+v", gotLabels)
+	}
+}
+
+type hostRewriteRoundTripper struct {
+	target *url.URL
+	base   http.RoundTripper
+}
+
+func (rt hostRewriteRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	clone := req.Clone(req.Context())
+	clone.URL.Scheme = rt.target.Scheme
+	clone.URL.Host = rt.target.Host
+	return rt.base.RoundTrip(clone)
+}
+
+func rewriteHostClient(serverURL string) *http.Client {
+	u, err := url.Parse(serverURL)
+	if err != nil {
+		panic(err)
+	}
+	return &http.Client{
+		Transport: hostRewriteRoundTripper{target: u, base: http.DefaultTransport},
+	}
+}
+
+func TestTrussiumSandboxReconcilerHarnessAutoRegisterAndDeregister(t *testing.T) {
+	scheme := newSandboxTestScheme()
+
+	var (
+		gotPostHost   string
+		gotPostPath   string
+		gotPostBody   harnessFleetNodeRegistration
+		gotDeleteHost string
+		gotDeletePath string
+		deleteStatus  = http.StatusOK
+	)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodPost:
+			gotPostHost = r.Host
+			gotPostPath = r.URL.Path
+			if err := json.NewDecoder(r.Body).Decode(&gotPostBody); err != nil {
+				t.Errorf("failed to decode POST body: %v", err)
+			}
+			w.WriteHeader(http.StatusCreated)
+		case http.MethodDelete:
+			gotDeleteHost = r.Host
+			gotDeletePath = r.URL.Path
+			w.WriteHeader(deleteStatus)
+		default:
+			t.Errorf("unexpected method: %s", r.Method)
+			w.WriteHeader(http.StatusMethodNotAllowed)
+		}
+	}))
+	defer srv.Close()
+
+	tokenSecret := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: testSandboxTokenSecretName, Namespace: testTrussiumNamespace},
+		Data:       map[string][]byte{mcpSandboxDefaultSecretKey: []byte("tok-123")},
+	}
+	approvalSecret := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: testSandboxApprovalSecretName, Namespace: testTrussiumNamespace},
+		Data:       map[string][]byte{testSecretKey: []byte("appr-456")},
+	}
+	sbx := &runtimev1alpha1.TrussiumSandbox{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:              testSandboxAutoRegName,
+			Namespace:         testTrussiumNamespace,
+			CreationTimestamp: metav1.Now(),
+		},
+		Spec: runtimev1alpha1.TrussiumSandboxSpec{
+			ProjectID:  "proj-autoreg",
+			HarnessRef: &runtimev1alpha1.NamedReference{Name: testSandboxHarnessName},
+			TokenSecretRef: &runtimev1alpha1.SecretKeyReference{
+				Name: testSandboxTokenSecretName,
+				Key:  mcpSandboxDefaultSecretKey,
+			},
+			ApprovalSecretRef: &runtimev1alpha1.SecretKeyReference{
+				Name: testSandboxApprovalSecretName,
+				Key:  testSecretKey,
+			},
+		},
+	}
+
+	cl := fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithObjects(sbx, tokenSecret, approvalSecret).
+		WithStatusSubresource(sbx).
+		Build()
+
+	rec := &TrussiumSandboxReconciler{
+		Client:            cl,
+		Scheme:            scheme,
+		HarnessHTTPClient: rewriteHostClient(srv.URL),
+	}
+
+	nn := types.NamespacedName{Name: testSandboxAutoRegName, Namespace: testTrussiumNamespace}
+	res, err := rec.Reconcile(context.Background(), ctrl.Request{NamespacedName: nn})
+	if err != nil {
+		t.Fatalf("reconcile failed: %v", err)
+	}
+	if res.RequeueAfter != 0 {
+		t.Fatalf("expected no requeue on successful registration, got %v", res.RequeueAfter)
+	}
+
+	expectedHost := "my-harness-harness." + testTrussiumNamespace + ".svc.cluster.local:8787"
+	if gotPostHost != expectedHost || gotPostPath != "/api/nodes" {
+		t.Fatalf("unexpected POST target: host=%q path=%q", gotPostHost, gotPostPath)
+	}
+	expectedMCPURL := "http://sbx-autoreg." + testTrussiumNamespace + ".svc.cluster.local:8080/v1/mcp"
+	if gotPostBody.NodeID != testSandboxAutoRegName ||
+		gotPostBody.MCPURL != expectedMCPURL ||
+		gotPostBody.MCPToken != "tok-123" ||
+		gotPostBody.ApprovalSecret != "appr-456" ||
+		!gotPostBody.ConfirmInsecureHTTP ||
+		len(gotPostBody.Tags) != 2 || gotPostBody.Tags[0] != "kubernetes" || gotPostBody.Tags[1] != "sandbox" {
+		t.Fatalf("unexpected registration payload: %+v", gotPostBody)
+	}
+
+	var updated runtimev1alpha1.TrussiumSandbox
+	if err := cl.Get(context.Background(), nn, &updated); err != nil {
+		t.Fatalf("expected sandbox CR: %v", err)
+	}
+	if !controllerutil.ContainsFinalizer(&updated, harnessFleetFinalizer) {
+		t.Fatalf("expected finalizer %q to be added, got %v", harnessFleetFinalizer, updated.Finalizers)
+	}
+
+	// Delete CR and verify DELETE /api/nodes/<name> is called and finalizer removed.
+	if err := cl.Delete(context.Background(), &updated); err != nil {
+		t.Fatalf("delete failed: %v", err)
+	}
+	if _, err := rec.Reconcile(context.Background(), ctrl.Request{NamespacedName: nn}); err != nil {
+		t.Fatalf("reconcile on delete failed: %v", err)
+	}
+	if gotDeleteHost != expectedHost || gotDeletePath != "/api/nodes/sbx-autoreg" {
+		t.Fatalf("unexpected DELETE target: host=%q path=%q", gotDeleteHost, gotDeletePath)
+	}
+	err = cl.Get(context.Background(), nn, &updated)
+	if !apierrors.IsNotFound(err) {
+		t.Fatalf("expected sandbox CR to be deleted after finalizer removal, got err=%v", err)
+	}
+
+	// Verify 404 on DELETE is non-fatal.
+	deleteStatus = http.StatusNotFound
+	gotDeletePath = ""
+	sbx404 := sbx.DeepCopy()
+	sbx404.Name = "sbx-404"
+	sbx404.ResourceVersion = ""
+	sbx404.Finalizers = []string{harnessFleetFinalizer}
+	nn404 := types.NamespacedName{Name: "sbx-404", Namespace: testTrussiumNamespace}
+	if err := cl.Create(context.Background(), sbx404); err != nil {
+		t.Fatalf("create sbx404 failed: %v", err)
+	}
+	if err := cl.Delete(context.Background(), sbx404); err != nil {
+		t.Fatalf("delete sbx404 failed: %v", err)
+	}
+	if _, err := rec.Reconcile(context.Background(), ctrl.Request{NamespacedName: nn404}); err != nil {
+		t.Fatalf("reconcile on delete with 404 should succeed, got: %v", err)
+	}
+	if gotDeletePath != "/api/nodes/sbx-404" {
+		t.Fatalf("expected DELETE /api/nodes/sbx-404, got %q", gotDeletePath)
+	}
+	err = cl.Get(context.Background(), nn404, &updated)
+	if !apierrors.IsNotFound(err) {
+		t.Fatalf("expected sbx-404 to be deleted after 404 deregister, got err=%v", err)
+	}
+}
+
+func TestTrussiumSandboxReconcilerSkipsRegistrationWithoutTokenSecretRef(t *testing.T) {
+	scheme := newSandboxTestScheme()
+
+	var called bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		called = true
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	sbx := &runtimev1alpha1.TrussiumSandbox{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:              "sbx-notoken",
+			Namespace:         testTrussiumNamespace,
+			CreationTimestamp: metav1.Now(),
+		},
+		Spec: runtimev1alpha1.TrussiumSandboxSpec{
+			ProjectID:  "proj-notoken",
+			HarnessRef: &runtimev1alpha1.NamedReference{Name: testSandboxHarnessName},
+		},
+	}
+
+	cl := fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithObjects(sbx).
+		WithStatusSubresource(sbx).
+		Build()
+
+	rec := &TrussiumSandboxReconciler{
+		Client:            cl,
+		Scheme:            scheme,
+		HarnessHTTPClient: rewriteHostClient(srv.URL),
+	}
+	res, err := rec.Reconcile(context.Background(), ctrl.Request{
+		NamespacedName: types.NamespacedName{Name: "sbx-notoken", Namespace: testTrussiumNamespace},
+	})
+	if err != nil {
+		t.Fatalf("expected clean skip without tokenSecretRef, got err: %v", err)
+	}
+	if res.RequeueAfter != 0 {
+		t.Fatalf("expected no requeue, got %v", res.RequeueAfter)
+	}
+	if called {
+		t.Fatalf("expected no HTTP call when tokenSecretRef is unset")
 	}
 }

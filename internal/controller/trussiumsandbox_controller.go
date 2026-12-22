@@ -1,9 +1,15 @@
 package controller
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
+	"net/http"
+	"net/url"
 	"os"
+	"strings"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -15,6 +21,7 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
 	runtimev1alpha1 "github.com/trussiumhq/trussium-operator/api/v1alpha1"
 )
@@ -24,6 +31,9 @@ const (
 	sandboxWorkspaceVolumeName    = "workspace"
 	sandboxWorkspaceMountPath     = "/workspace"
 	envSandboxFleetApprovalSecret = "SANDBOX_FLEET_APPROVAL_SECRET"
+	harnessFleetFinalizer         = "runtime.trussium.io/harness-fleet-cleanup"
+	defaultHarnessHTTPTimeout     = 5 * time.Second
+	harnessFleetRequeueInterval   = 10 * time.Second
 )
 
 const gitCloneScript = `set -eu
@@ -83,7 +93,115 @@ func buildSandboxGitCloneInitContainer(sbx *runtimev1alpha1.TrussiumSandbox) cor
 // TrussiumSandboxReconciler reconciles a TrussiumSandbox object.
 type TrussiumSandboxReconciler struct {
 	client.Client
-	Scheme *runtime.Scheme
+	Scheme            *runtime.Scheme
+	HarnessHTTPClient *http.Client
+}
+
+type harnessFleetNodeRegistration struct {
+	NodeID              string   `json:"node_id"`
+	MCPURL              string   `json:"mcp_url"`
+	MCPToken            string   `json:"mcp_token"`
+	ApprovalSecret      string   `json:"approval_secret"`
+	ConfirmInsecureHTTP bool     `json:"confirm_insecure_http"`
+	Tags                []string `json:"tags"`
+}
+
+func (r *TrussiumSandboxReconciler) harnessHTTPClient() *http.Client {
+	if r.HarnessHTTPClient != nil {
+		return r.HarnessHTTPClient
+	}
+	return &http.Client{Timeout: defaultHarnessHTTPTimeout}
+}
+
+func harnessNodesBaseURL(sbx *runtimev1alpha1.TrussiumSandbox) string {
+	return fmt.Sprintf("http://%s-harness.%s.svc.cluster.local:%d/api/nodes", sbx.Spec.HarnessRef.Name, sbx.Namespace, harnessHTTPPort)
+}
+
+func sandboxEndpointURL(sbx *runtimev1alpha1.TrussiumSandbox) string {
+	return fmt.Sprintf("http://%s.%s.svc.cluster.local:8080/v1/mcp", sbx.Name, sbx.Namespace)
+}
+
+func (r *TrussiumSandboxReconciler) readSecretKey(ctx context.Context, namespace string, ref *runtimev1alpha1.SecretKeyReference) (string, error) {
+	if ref == nil || ref.Name == "" || ref.Key == "" {
+		return "", nil
+	}
+	var secret corev1.Secret
+	if err := r.Get(ctx, client.ObjectKey{Namespace: namespace, Name: ref.Name}, &secret); err != nil {
+		return "", err
+	}
+	val, ok := secret.Data[ref.Key]
+	if !ok {
+		return "", fmt.Errorf("key %q not found in secret %s/%s", ref.Key, namespace, ref.Name)
+	}
+	return string(val), nil
+}
+
+func (r *TrussiumSandboxReconciler) registerHarnessNode(ctx context.Context, sbx *runtimev1alpha1.TrussiumSandbox) (bool, error) {
+	if sbx.Spec.TokenSecretRef == nil || sbx.Spec.TokenSecretRef.Name == "" || sbx.Spec.TokenSecretRef.Key == "" {
+		return false, nil
+	}
+	token, err := r.readSecretKey(ctx, sbx.Namespace, sbx.Spec.TokenSecretRef)
+	if err != nil {
+		return false, err
+	}
+	approvalSecret, err := r.readSecretKey(ctx, sbx.Namespace, sbx.Spec.ApprovalSecretRef)
+	if err != nil {
+		return false, err
+	}
+
+	payload := harnessFleetNodeRegistration{
+		NodeID:              sbx.Name,
+		MCPURL:              sandboxEndpointURL(sbx),
+		MCPToken:            token,
+		ApprovalSecret:      approvalSecret,
+		ConfirmInsecureHTTP: true,
+		Tags:                []string{"kubernetes", "sandbox"},
+	}
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return false, err
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, harnessNodesBaseURL(sbx), bytes.NewReader(body))
+	if err != nil {
+		return false, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+
+	resp, err := r.harnessHTTPClient().Do(req)
+	if err != nil {
+		logf.FromContext(ctx).Info("Harness not reachable for sandbox registration; will requeue",
+			"sandbox", sbx.Name, "harness", sbx.Spec.HarnessRef.Name, "error", err.Error())
+		return true, nil
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	if resp.StatusCode >= 300 {
+		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return false, fmt.Errorf("harness node registration failed with status %d: %s", resp.StatusCode, strings.TrimSpace(string(respBody)))
+	}
+	return false, nil
+}
+
+func (r *TrussiumSandboxReconciler) deregisterHarnessNode(ctx context.Context, sbx *runtimev1alpha1.TrussiumSandbox) {
+	deleteURL := harnessNodesBaseURL(sbx) + "/" + url.PathEscape(sbx.Name)
+	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, deleteURL, nil)
+	if err != nil {
+		logf.FromContext(ctx).Error(err, "Failed to build harness node deregistration request", "sandbox", sbx.Name)
+		return
+	}
+	resp, err := r.harnessHTTPClient().Do(req)
+	if err != nil {
+		logf.FromContext(ctx).Info("Harness unreachable during sandbox deregistration; continuing deletion",
+			"sandbox", sbx.Name, "harness", sbx.Spec.HarnessRef.Name, "error", err.Error())
+		return
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusNotFound && resp.StatusCode >= 300 {
+		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		logf.FromContext(ctx).Info("Harness node deregistration returned unexpected status; continuing deletion",
+			"sandbox", sbx.Name, "status", resp.StatusCode, "body", strings.TrimSpace(string(respBody)))
+	}
 }
 
 // +kubebuilder:rbac:groups=runtime.trussium.io,resources=trussiumsandboxes,verbs=get;list;watch;create;update;patch;delete
@@ -91,13 +209,47 @@ type TrussiumSandboxReconciler struct {
 // +kubebuilder:rbac:groups=runtime.trussium.io,resources=trussiumsandboxes/finalizers,verbs=update
 // +kubebuilder:rbac:groups="",resources=pods,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups="",resources=services,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups="",resources=secrets,verbs=get
 // +kubebuilder:rbac:groups=networking.k8s.io,resources=networkpolicies,verbs=get;list;watch;create;update;patch;delete
+
+func (r *TrussiumSandboxReconciler) reconcileDeletion(ctx context.Context, sbx *runtimev1alpha1.TrussiumSandbox, hasHarnessRef bool) (ctrl.Result, error) {
+	if controllerutil.ContainsFinalizer(sbx, harnessFleetFinalizer) {
+		if hasHarnessRef {
+			r.deregisterHarnessNode(ctx, sbx)
+		}
+		controllerutil.RemoveFinalizer(sbx, harnessFleetFinalizer)
+		if err := r.Update(ctx, sbx); err != nil {
+			return ctrl.Result{}, err
+		}
+	}
+	return ctrl.Result{}, nil
+}
+
+func (r *TrussiumSandboxReconciler) ensureHarnessFleetFinalizer(ctx context.Context, sbx *runtimev1alpha1.TrussiumSandbox) error {
+	if !controllerutil.ContainsFinalizer(sbx, harnessFleetFinalizer) {
+		controllerutil.AddFinalizer(sbx, harnessFleetFinalizer)
+		return r.Update(ctx, sbx)
+	}
+	return nil
+}
 
 // Reconcile ensures the isolated Pod, Service, and optional NetworkPolicy exist for a TrussiumSandbox.
 func (r *TrussiumSandboxReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	var sbx runtimev1alpha1.TrussiumSandbox
 	if err := r.Get(ctx, req.NamespacedName, &sbx); err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
+	}
+
+	hasHarnessRef := sbx.Spec.HarnessRef != nil && sbx.Spec.HarnessRef.Name != ""
+
+	if !sbx.DeletionTimestamp.IsZero() {
+		return r.reconcileDeletion(ctx, &sbx, hasHarnessRef)
+	}
+
+	if hasHarnessRef {
+		if err := r.ensureHarnessFleetFinalizer(ctx, &sbx); err != nil {
+			return ctrl.Result{}, err
+		}
 	}
 
 	if sbx.Spec.IdleTimeoutSeconds > 0 {
@@ -215,10 +367,21 @@ func (r *TrussiumSandboxReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 	}
 
 	sbx.Status.Phase = "Ready"
-	sbx.Status.EndpointURL = fmt.Sprintf("http://%s.%s.svc.cluster.local:8080/v1/mcp", sbx.Name, sbx.Namespace)
+	sbx.Status.EndpointURL = sandboxEndpointURL(&sbx)
 	if err := r.Status().Update(ctx, &sbx); err != nil && !errors.IsNotFound(err) {
 		return ctrl.Result{}, err
 	}
+
+	if hasHarnessRef {
+		requeue, err := r.registerHarnessNode(ctx, &sbx)
+		if err != nil {
+			return ctrl.Result{}, err
+		}
+		if requeue {
+			return ctrl.Result{RequeueAfter: harnessFleetRequeueInterval}, nil
+		}
+	}
+
 	return ctrl.Result{}, nil
 }
 
