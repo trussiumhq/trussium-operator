@@ -126,6 +126,7 @@ func buildMCPSandboxDeployment(runtimeResource *runtimev1alpha1.TrussiumRuntime)
 		{Name: "workspace", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}},
 	}
 	volumeMounts := []corev1.VolumeMount{{Name: "workspace", MountPath: mcpSandboxWorkspaceMount}}
+	var approvalSecretAdded bool
 	if spec != nil && spec.ApprovalState != nil && spec.ApprovalState.Enabled {
 		state := spec.ApprovalState
 		if state.SecretRef != nil {
@@ -135,6 +136,7 @@ func buildMCPSandboxDeployment(runtimeResource *runtimev1alpha1.TrussiumRuntime)
 					LocalObjectReference: corev1.LocalObjectReference{Name: state.SecretRef.Name}, Key: state.SecretRef.Key,
 				}},
 			})
+			approvalSecretAdded = true
 		}
 		claimName := state.ExistingClaim
 		if claimName == "" {
@@ -145,6 +147,16 @@ func buildMCPSandboxDeployment(runtimeResource *runtimev1alpha1.TrussiumRuntime)
 			PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: claimName},
 		}})
 		volumeMounts = append(volumeMounts, corev1.VolumeMount{Name: "approval-state", MountPath: mcpSandboxStateMount})
+	}
+	if !approvalSecretAdded {
+		if approvalRef := harnessFleetApprovalSecretRef(runtimeResource); approvalRef != nil {
+			env = append(env, corev1.EnvVar{
+				Name: "SANDBOX_FLEET_APPROVAL_SECRET",
+				ValueFrom: &corev1.EnvVarSource{SecretKeyRef: &corev1.SecretKeySelector{
+					LocalObjectReference: corev1.LocalObjectReference{Name: approvalRef.Name}, Key: approvalRef.Key,
+				}},
+			})
+		}
 	}
 
 	var resources corev1.ResourceRequirements

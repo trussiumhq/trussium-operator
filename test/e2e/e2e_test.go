@@ -2313,6 +2313,7 @@ spec:
 				}
 
 				By("verifying GET /api/nodes returns the auto-registered MCP sandbox node without leaking secrets")
+				var seededMCPURL string
 				Eventually(func(g Gomega) {
 					podName := getHarnessPod(g)
 					cmd := exec.Command("kubectl", "exec", "-n", harnessNamespace, podName, "-c", "harness", "--",
@@ -2322,6 +2323,45 @@ spec:
 					g.Expect(output).To(ContainSubstring(nodeID))
 					g.Expect(output).NotTo(ContainSubstring("e2e-sandbox-token"))
 					g.Expect(output).NotTo(ContainSubstring(fleetApprovalSecretValue))
+					var resp struct {
+						Nodes []struct {
+							NodeID string `json:"node_id"`
+							MCPURL string `json:"mcp_url"`
+						} `json:"nodes"`
+					}
+					g.Expect(json.Unmarshal([]byte(strings.TrimSpace(output)), &resp)).To(Succeed())
+					var found bool
+					for _, n := range resp.Nodes {
+						if n.NodeID == nodeID {
+							g.Expect(n.MCPURL).To(HaveSuffix("/v1/mcp"), "node %s mcp_url: %q", nodeID, n.MCPURL)
+							seededMCPURL = n.MCPURL
+							found = true
+						}
+					}
+					g.Expect(found).To(BeTrue(), "expected node %s in /api/nodes response: %s", nodeID, output)
+				}, 2*time.Minute, 2*time.Second).Should(Succeed())
+
+				By("verifying authenticated POST tools/list JSON-RPC call against seeded mcp_url from Harness Pod")
+				Eventually(func(g Gomega) {
+					podName := getHarnessPod(g)
+					py := fmt.Sprintf(
+						"import json, urllib.request; req=urllib.request.Request(%q, data=json.dumps({'jsonrpc':'2.0','id':1,'method':'tools/list'}).encode(), headers={'Content-Type':'application/json','Authorization':'Bearer e2e-sandbox-token'}, method='POST'); resp=urllib.request.urlopen(req); print(json.dumps({'status':resp.status,'body':json.loads(resp.read().decode())}))",
+						seededMCPURL,
+					)
+					cmd := exec.Command("kubectl", "exec", "-n", harnessNamespace, podName, "-c", "harness", "--", "python", "-c", py)
+					output, err := utils.Run(cmd)
+					g.Expect(err).NotTo(HaveOccurred())
+					var rpcResp struct {
+						Status int `json:"status"`
+						Body   struct {
+							Result struct {
+								Tools []map[string]any `json:"tools"`
+							} `json:"result"`
+						} `json:"body"`
+					}
+					g.Expect(json.Unmarshal([]byte(strings.TrimSpace(output)), &rpcResp)).To(Succeed())
+					g.Expect(rpcResp.Status).To(Equal(200), "tools/list response: %s", output)
+					g.Expect(rpcResp.Body.Result.Tools).NotTo(BeEmpty(), "expected non-empty result.tools in: %s", output)
 				}, 2*time.Minute, 2*time.Second).Should(Succeed())
 
 				By("verifying POST /api/nodes/<node>/test succeeds with online: true")

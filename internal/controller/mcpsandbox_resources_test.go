@@ -86,6 +86,44 @@ func TestBuildMCPSandboxResources(t *testing.T) {
 	}
 }
 
+func TestBuildMCPSandboxApprovalSecretFromHarnessFleet(t *testing.T) {
+	rt := &runtimev1alpha1.TrussiumRuntime{
+		ObjectMeta: metav1.ObjectMeta{Name: testTrussiumRuntimeName, Namespace: testTrussiumNamespace},
+		Spec: runtimev1alpha1.TrussiumRuntimeSpec{
+			Harness: &runtimev1alpha1.HarnessSpec{
+				Enabled: true,
+				Fleet: &runtimev1alpha1.HarnessFleetSpec{
+					Enabled: true,
+					ApprovalSecretRef: &runtimev1alpha1.SecretKeyReference{
+						Name: testNodeApprovalSecretRef,
+						Key:  testSecretKey,
+					},
+				},
+			},
+			MCPSandbox: &runtimev1alpha1.MCPSandboxSpec{
+				Enabled: true,
+			},
+		},
+	}
+
+	dep := buildMCPSandboxDeployment(rt)
+	env := dep.Spec.Template.Spec.Containers[0].Env
+	var count int
+	for _, e := range env {
+		if e.Name == "SANDBOX_FLEET_APPROVAL_SECRET" {
+			count++
+			if e.ValueFrom == nil || e.ValueFrom.SecretKeyRef == nil ||
+				e.ValueFrom.SecretKeyRef.Name != testNodeApprovalSecretRef ||
+				e.ValueFrom.SecretKeyRef.Key != testSecretKey {
+				t.Fatalf("unexpected SANDBOX_FLEET_APPROVAL_SECRET env: %+v", e)
+			}
+		}
+	}
+	if count != 1 {
+		t.Fatalf("expected exactly 1 SANDBOX_FLEET_APPROVAL_SECRET env var, got %d", count)
+	}
+}
+
 func TestReconcileMCPSandboxLifecycle(t *testing.T) {
 	scheme := runtime.NewScheme()
 	_ = clientgoscheme.AddToScheme(scheme)
