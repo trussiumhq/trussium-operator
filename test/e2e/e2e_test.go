@@ -2364,6 +2364,22 @@ spec:
 					g.Expect(rpcResp.Body.Result.Tools).NotTo(BeEmpty(), "expected non-empty result.tools in: %s", output)
 				}, 2*time.Minute, 2*time.Second).Should(Succeed())
 
+				By("verifying unapproved mutating POST tools/call write_file fails closed")
+				Eventually(func(g Gomega) {
+					podName := getHarnessPod(g)
+					py := fmt.Sprintf(
+						"import json, urllib.error, urllib.request; req=urllib.request.Request(%q, data=json.dumps({'jsonrpc':'2.0','id':2,'method':'tools/call','params':{'name':'write_file','arguments':{'path':'blocked.txt','content':'nope'}}}).encode(), headers={'Content-Type':'application/json','Authorization':'Bearer e2e-sandbox-token'}, method='POST')\ntry:\n resp=urllib.request.urlopen(req); print(resp.read().decode())\nexcept urllib.error.HTTPError as e:\n print(e.read().decode())",
+						seededMCPURL,
+					)
+					cmd := exec.Command("kubectl", "exec", "-n", harnessNamespace, podName, "-c", "harness", "--", "python", "-c", py)
+					output, err := utils.Run(cmd)
+					g.Expect(err).NotTo(HaveOccurred())
+					lower := strings.ToLower(output)
+					g.Expect(
+						strings.Contains(lower, "approval permit required") || strings.Contains(lower, "tool disabled by node policy"),
+					).To(BeTrue(), "expected fail-closed mutation error, got: %s", output)
+				}, 2*time.Minute, 2*time.Second).Should(Succeed())
+
 				By("verifying POST /api/nodes/<node>/test succeeds with online: true")
 				Eventually(func(g Gomega) {
 					podName := getHarnessPod(g)

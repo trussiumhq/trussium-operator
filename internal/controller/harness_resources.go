@@ -74,20 +74,22 @@ except Exception:
 `
 )
 
+const harnessAppName = "trussium-agent-harness"
+
 func harnessName(runtimeResource *runtimev1alpha1.TrussiumRuntime) string {
 	return fmt.Sprintf("%s-harness", runtimeResource.Name)
 }
 
 func harnessSelectorLabels(runtimeResource *runtimev1alpha1.TrussiumRuntime) map[string]string {
 	return map[string]string{
-		labelAppName:     "trussium-agent-harness",
+		labelAppName:     harnessAppName,
 		labelAppInstance: runtimeResource.Name,
 	}
 }
 
 func harnessLabels(runtimeResource *runtimev1alpha1.TrussiumRuntime) map[string]string {
 	return map[string]string{
-		labelAppName:      "trussium-agent-harness",
+		labelAppName:      harnessAppName,
 		labelAppInstance:  runtimeResource.Name,
 		labelAppComponent: "harness",
 		labelAppManagedBy: managedByOperator,
