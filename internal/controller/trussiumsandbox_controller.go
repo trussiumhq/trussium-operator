@@ -212,6 +212,27 @@ func (r *TrussiumSandboxReconciler) deregisterHarnessNode(ctx context.Context, s
 // +kubebuilder:rbac:groups="",resources=secrets,verbs=get
 // +kubebuilder:rbac:groups=networking.k8s.io,resources=networkpolicies,verbs=get;list;watch;create;update;patch;delete
 
+func (r *TrussiumSandboxReconciler) reconcileDeletion(ctx context.Context, sbx *runtimev1alpha1.TrussiumSandbox, hasHarnessRef bool) (ctrl.Result, error) {
+	if controllerutil.ContainsFinalizer(sbx, harnessFleetFinalizer) {
+		if hasHarnessRef {
+			r.deregisterHarnessNode(ctx, sbx)
+		}
+		controllerutil.RemoveFinalizer(sbx, harnessFleetFinalizer)
+		if err := r.Update(ctx, sbx); err != nil {
+			return ctrl.Result{}, err
+		}
+	}
+	return ctrl.Result{}, nil
+}
+
+func (r *TrussiumSandboxReconciler) ensureHarnessFleetFinalizer(ctx context.Context, sbx *runtimev1alpha1.TrussiumSandbox) error {
+	if !controllerutil.ContainsFinalizer(sbx, harnessFleetFinalizer) {
+		controllerutil.AddFinalizer(sbx, harnessFleetFinalizer)
+		return r.Update(ctx, sbx)
+	}
+	return nil
+}
+
 // Reconcile ensures the isolated Pod, Service, and optional NetworkPolicy exist for a TrussiumSandbox.
 func (r *TrussiumSandboxReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	var sbx runtimev1alpha1.TrussiumSandbox
@@ -222,21 +243,11 @@ func (r *TrussiumSandboxReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 	hasHarnessRef := sbx.Spec.HarnessRef != nil && sbx.Spec.HarnessRef.Name != ""
 
 	if !sbx.DeletionTimestamp.IsZero() {
-		if controllerutil.ContainsFinalizer(&sbx, harnessFleetFinalizer) {
-			if hasHarnessRef {
-				r.deregisterHarnessNode(ctx, &sbx)
-			}
-			controllerutil.RemoveFinalizer(&sbx, harnessFleetFinalizer)
-			if err := r.Update(ctx, &sbx); err != nil {
-				return ctrl.Result{}, err
-			}
-		}
-		return ctrl.Result{}, nil
+		return r.reconcileDeletion(ctx, &sbx, hasHarnessRef)
 	}
 
-	if hasHarnessRef && !controllerutil.ContainsFinalizer(&sbx, harnessFleetFinalizer) {
-		controllerutil.AddFinalizer(&sbx, harnessFleetFinalizer)
-		if err := r.Update(ctx, &sbx); err != nil {
+	if hasHarnessRef {
+		if err := r.ensureHarnessFleetFinalizer(ctx, &sbx); err != nil {
 			return ctrl.Result{}, err
 		}
 	}

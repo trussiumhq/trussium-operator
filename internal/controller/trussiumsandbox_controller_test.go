@@ -24,11 +24,14 @@ import (
 )
 
 const (
-	testSandboxName              = "sbx-test"
-	testSandboxRepoName          = "sbx-repo"
-	testSandboxDefaultBranchName = "sbx-default-branch"
-	testSandboxFleetName         = "sbx-fleet"
-	testSandboxTokenSecretName   = "sandbox-token"
+	testSandboxName               = "sbx-test"
+	testSandboxRepoName           = "sbx-repo"
+	testSandboxDefaultBranchName  = "sbx-default-branch"
+	testSandboxFleetName          = "sbx-fleet"
+	testSandboxAutoRegName        = "sbx-autoreg"
+	testSandboxHarnessName        = "my-harness"
+	testSandboxTokenSecretName    = "sandbox-token"
+	testSandboxApprovalSecretName = "sandbox-approval"
 )
 
 func newSandboxTestScheme() *runtime.Scheme {
@@ -248,13 +251,13 @@ func TestTrussiumSandboxReconcilerFleetWiring(t *testing.T) {
 		Spec: runtimev1alpha1.TrussiumSandboxSpec{
 			ProjectID:            "proj-fleet",
 			EnforceNetworkPolicy: true,
-			HarnessRef:           &runtimev1alpha1.NamedReference{Name: "my-harness"},
+			HarnessRef:           &runtimev1alpha1.NamedReference{Name: testSandboxHarnessName},
 			TokenSecretRef: &runtimev1alpha1.SecretKeyReference{
 				Name: testSandboxTokenSecretName,
 				Key:  mcpSandboxDefaultSecretKey,
 			},
 			ApprovalSecretRef: &runtimev1alpha1.SecretKeyReference{
-				Name: "sandbox-approval",
+				Name: testSandboxApprovalSecretName,
 				Key:  testSecretKey,
 			},
 		},
@@ -268,7 +271,7 @@ func TestTrussiumSandboxReconcilerFleetWiring(t *testing.T) {
 				Data:       map[string][]byte{mcpSandboxDefaultSecretKey: []byte("tok-fleet")},
 			},
 			&corev1.Secret{
-				ObjectMeta: metav1.ObjectMeta{Name: "sandbox-approval", Namespace: testTrussiumNamespace},
+				ObjectMeta: metav1.ObjectMeta{Name: testSandboxApprovalSecretName, Namespace: testTrussiumNamespace},
 				Data:       map[string][]byte{testSecretKey: []byte("appr-fleet")},
 			},
 		).
@@ -308,7 +311,7 @@ func TestTrussiumSandboxReconcilerFleetWiring(t *testing.T) {
 
 	approvalEnv, ok := envVarByName(sandboxEnv, envSandboxFleetApprovalSecret)
 	if !ok || approvalEnv.ValueFrom == nil || approvalEnv.ValueFrom.SecretKeyRef == nil ||
-		approvalEnv.ValueFrom.SecretKeyRef.Name != "sandbox-approval" || approvalEnv.ValueFrom.SecretKeyRef.Key != testSecretKey {
+		approvalEnv.ValueFrom.SecretKeyRef.Name != testSandboxApprovalSecretName || approvalEnv.ValueFrom.SecretKeyRef.Key != testSecretKey {
 		t.Fatalf("expected SANDBOX_FLEET_APPROVAL_SECRET from SecretKeyRef sandbox-approval/secret, got %+v (present=%v)", approvalEnv, ok)
 	}
 
@@ -328,7 +331,7 @@ func TestTrussiumSandboxReconcilerFleetWiring(t *testing.T) {
 	}
 	gotLabels := rule.From[0].PodSelector.MatchLabels
 	if gotLabels["app.kubernetes.io/name"] != harnessAppName ||
-		gotLabels["app.kubernetes.io/instance"] != "my-harness" {
+		gotLabels["app.kubernetes.io/instance"] != testSandboxHarnessName {
 		t.Fatalf("unexpected harness ingress peer labels: %+v", gotLabels)
 	}
 }
@@ -392,24 +395,24 @@ func TestTrussiumSandboxReconcilerHarnessAutoRegisterAndDeregister(t *testing.T)
 		Data:       map[string][]byte{mcpSandboxDefaultSecretKey: []byte("tok-123")},
 	}
 	approvalSecret := &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{Name: "sandbox-approval", Namespace: testTrussiumNamespace},
+		ObjectMeta: metav1.ObjectMeta{Name: testSandboxApprovalSecretName, Namespace: testTrussiumNamespace},
 		Data:       map[string][]byte{testSecretKey: []byte("appr-456")},
 	}
 	sbx := &runtimev1alpha1.TrussiumSandbox{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:              "sbx-autoreg",
+			Name:              testSandboxAutoRegName,
 			Namespace:         testTrussiumNamespace,
 			CreationTimestamp: metav1.Now(),
 		},
 		Spec: runtimev1alpha1.TrussiumSandboxSpec{
 			ProjectID:  "proj-autoreg",
-			HarnessRef: &runtimev1alpha1.NamedReference{Name: "my-harness"},
+			HarnessRef: &runtimev1alpha1.NamedReference{Name: testSandboxHarnessName},
 			TokenSecretRef: &runtimev1alpha1.SecretKeyReference{
 				Name: testSandboxTokenSecretName,
 				Key:  mcpSandboxDefaultSecretKey,
 			},
 			ApprovalSecretRef: &runtimev1alpha1.SecretKeyReference{
-				Name: "sandbox-approval",
+				Name: testSandboxApprovalSecretName,
 				Key:  testSecretKey,
 			},
 		},
@@ -427,7 +430,7 @@ func TestTrussiumSandboxReconcilerHarnessAutoRegisterAndDeregister(t *testing.T)
 		HarnessHTTPClient: rewriteHostClient(srv.URL),
 	}
 
-	nn := types.NamespacedName{Name: "sbx-autoreg", Namespace: testTrussiumNamespace}
+	nn := types.NamespacedName{Name: testSandboxAutoRegName, Namespace: testTrussiumNamespace}
 	res, err := rec.Reconcile(context.Background(), ctrl.Request{NamespacedName: nn})
 	if err != nil {
 		t.Fatalf("reconcile failed: %v", err)
@@ -441,7 +444,7 @@ func TestTrussiumSandboxReconcilerHarnessAutoRegisterAndDeregister(t *testing.T)
 		t.Fatalf("unexpected POST target: host=%q path=%q", gotPostHost, gotPostPath)
 	}
 	expectedMCPURL := "http://sbx-autoreg." + testTrussiumNamespace + ".svc.cluster.local:8080/v1/mcp"
-	if gotPostBody.NodeID != "sbx-autoreg" ||
+	if gotPostBody.NodeID != testSandboxAutoRegName ||
 		gotPostBody.MCPURL != expectedMCPURL ||
 		gotPostBody.MCPToken != "tok-123" ||
 		gotPostBody.ApprovalSecret != "appr-456" ||
@@ -517,7 +520,7 @@ func TestTrussiumSandboxReconcilerSkipsRegistrationWithoutTokenSecretRef(t *test
 		},
 		Spec: runtimev1alpha1.TrussiumSandboxSpec{
 			ProjectID:  "proj-notoken",
-			HarnessRef: &runtimev1alpha1.NamedReference{Name: "my-harness"},
+			HarnessRef: &runtimev1alpha1.NamedReference{Name: testSandboxHarnessName},
 		},
 	}
 
