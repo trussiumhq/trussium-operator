@@ -12,6 +12,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/util/intstr"
+	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
@@ -23,9 +24,12 @@ const (
 	defaultSandboxGitImage     = "alpine/git:latest"
 	sandboxWorkspaceVolumeName = "workspace"
 	sandboxWorkspaceMountPath  = "/workspace"
+	sandboxReviewAnnotation    = "runtime.trussium.io/workspace-review"
+	sandboxReviewCheckout      = "checkout"
 )
 
 const gitCloneScript = `set -eu
+clone_target="${GIT_CLONE_TARGET:-/workspace}"
 if [ -n "${GIT_TOKEN:-}" ]; then
   askpass="$(mktemp)"
   printf '#!/bin/sh\nprintf "%%s\n" "$GIT_TOKEN"\n' > "$askpass"
@@ -37,9 +41,9 @@ else
   set --
 fi
 if [ -n "${GIT_BRANCH:-}" ]; then
-  exec git "$@" clone --branch "$GIT_BRANCH" -- "$REPO_URL" /workspace
+  exec git "$@" clone --branch "$GIT_BRANCH" -- "$REPO_URL" "$clone_target"
 else
-  exec git "$@" clone -- "$REPO_URL" /workspace
+  exec git "$@" clone -- "$REPO_URL" "$clone_target"
 fi`
 
 func sandboxGitImage() string {
@@ -49,12 +53,17 @@ func sandboxGitImage() string {
 	return defaultSandboxGitImage
 }
 
-func buildSandboxGitCloneInitContainer(sbx *runtimev1alpha1.TrussiumSandbox) corev1.Container {
+func buildSandboxGitCloneInitContainer(sbx *runtimev1alpha1.TrussiumSandbox, reviewEnabled bool) corev1.Container {
 	env := []corev1.EnvVar{
 		{Name: "REPO_URL", Value: sbx.Spec.RepoURL},
 	}
 	if sbx.Spec.Branch != "" {
 		env = append(env, corev1.EnvVar{Name: "GIT_BRANCH", Value: sbx.Spec.Branch})
+	}
+	if reviewEnabled {
+		env = append(env, corev1.EnvVar{
+			Name: "GIT_CLONE_TARGET", Value: sandboxWorkspaceMountPath + "/" + sandboxReviewCheckout,
+		})
 	}
 	if sbx.Spec.GitTokenSecretRef != nil && sbx.Spec.GitTokenSecretRef.Name != "" && sbx.Spec.GitTokenSecretRef.Key != "" {
 		env = append(env, corev1.EnvVar{
@@ -67,7 +76,7 @@ func buildSandboxGitCloneInitContainer(sbx *runtimev1alpha1.TrussiumSandbox) cor
 			},
 		})
 	}
-	return corev1.Container{
+	container := corev1.Container{
 		Name:    "git-clone",
 		Image:   sandboxGitImage(),
 		Command: []string{"/bin/sh", "-c"},
@@ -77,6 +86,10 @@ func buildSandboxGitCloneInitContainer(sbx *runtimev1alpha1.TrussiumSandbox) cor
 			{Name: sandboxWorkspaceVolumeName, MountPath: sandboxWorkspaceMountPath},
 		},
 	}
+	if reviewEnabled {
+		container.WorkingDir = sandboxWorkspaceMountPath
+	}
+	return container
 }
 
 // TrussiumSandboxReconciler reconciles a TrussiumSandbox object.
@@ -120,25 +133,48 @@ func (r *TrussiumSandboxReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 		pod.Labels = labels
 		if len(pod.Spec.Containers) == 0 {
 			var volumeMounts []corev1.VolumeMount
+			env := []corev1.EnvVar{
+				{Name: "SANDBOX_NODE_ID", Value: sbx.Name},
+				{Name: "SANDBOX_PROJECT_ID", Value: sbx.Spec.ProjectID},
+			}
 			if sbx.Spec.RepoURL != "" {
+				reviewEnabled := sbx.Annotations[sandboxReviewAnnotation] == "true"
 				pod.Spec.Volumes = []corev1.Volume{{
 					Name:         sandboxWorkspaceVolumeName,
 					VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}},
 				}}
-				pod.Spec.InitContainers = []corev1.Container{buildSandboxGitCloneInitContainer(&sbx)}
+				pod.Spec.InitContainers = []corev1.Container{buildSandboxGitCloneInitContainer(&sbx, reviewEnabled)}
 				volumeMounts = []corev1.VolumeMount{{
 					Name:      sandboxWorkspaceVolumeName,
 					MountPath: sandboxWorkspaceMountPath,
 				}}
+				if reviewEnabled {
+					// Kubelet makes the emptyDir root writable by this group. Clone into
+					// a child directory so the checkout itself is owned by the sandbox UID.
+					pod.Spec.SecurityContext = &corev1.PodSecurityContext{
+						RunAsNonRoot: ptr.To(true),
+						RunAsUser:    ptr.To(runtimeUserID),
+						RunAsGroup:   ptr.To(runtimeGroupID),
+						FSGroup:      ptr.To(runtimeGroupID),
+					}
+					volumeMounts[0].SubPath = sandboxReviewCheckout
+					env = append(env,
+						corev1.EnvVar{Name: "WORKSPACE_ROOT", Value: sandboxWorkspaceMountPath},
+						corev1.EnvVar{
+							Name: "SANDBOX_REVIEW_TOKEN",
+							ValueFrom: &corev1.EnvVarSource{SecretKeyRef: &corev1.SecretKeySelector{
+								LocalObjectReference: corev1.LocalObjectReference{Name: sbx.Name + "-review-token"},
+								Key:                  "token",
+							}},
+						},
+					)
+				}
 			}
 			pod.Spec.Containers = []corev1.Container{{
-				Name:  "sandbox",
-				Image: "ghcr.io/trussiumhq/trussium-mcp-sandbox:latest",
-				Ports: []corev1.ContainerPort{{ContainerPort: 8080}},
-				Env: []corev1.EnvVar{
-					{Name: "SANDBOX_NODE_ID", Value: sbx.Name},
-					{Name: "SANDBOX_PROJECT_ID", Value: sbx.Spec.ProjectID},
-				},
+				Name:         "sandbox",
+				Image:        "ghcr.io/trussiumhq/trussium-mcp-sandbox:latest",
+				Ports:        []corev1.ContainerPort{{ContainerPort: 8080}},
+				Env:          env,
 				VolumeMounts: volumeMounts,
 			}}
 		}
