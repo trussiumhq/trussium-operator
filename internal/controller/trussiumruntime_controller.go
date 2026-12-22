@@ -809,6 +809,24 @@ func (r *TrussiumRuntimeReconciler) reconcileHarness(
 		return client.IgnoreNotFound(r.Delete(ctx, &networkingv1.NetworkPolicy{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns}}))
 	}
 
+	if p := runtimeResource.Spec.Harness.Persistence; p != nil && p.Enabled && p.ExistingClaim == "" {
+		claim, err := buildHarnessDataPVC(runtimeResource)
+		if err != nil {
+			return err
+		}
+		currentClaim := &corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{Name: claim.Name, Namespace: claim.Namespace}}
+		err = r.Get(ctx, client.ObjectKeyFromObject(currentClaim), currentClaim)
+		if apierrors.IsNotFound(err) {
+			if err := r.Create(ctx, claim); err != nil {
+				if !apierrors.IsAlreadyExists(err) {
+					return fmt.Errorf("create harness data PVC: %w", err)
+				}
+			}
+		} else if err != nil {
+			return fmt.Errorf("get harness data PVC: %w", err)
+		}
+	}
+
 	desiredDep := buildHarnessDeployment(runtimeResource)
 	currentDep := &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: desiredDep.Name, Namespace: desiredDep.Namespace}}
 	if _, err := controllerutil.CreateOrUpdate(ctx, r.Client, currentDep, func() error {

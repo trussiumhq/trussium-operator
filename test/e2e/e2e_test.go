@@ -2122,6 +2122,14 @@ spec:
 			_, err = utils.Run(cmd)
 			Expect(err).NotTo(HaveOccurred(), "Failed to create trussium-mcp-sandbox Secret")
 
+			By("creating the trussium-fleet-approval Secret for FLEET_APPROVAL_SECRET")
+			const fleetApprovalSecretValue = "e2e-fleet-approval-secret-0123456789abcdef"
+			cmd = exec.Command("kubectl", "create", "secret", "generic", "trussium-fleet-approval",
+				"-n", harnessNamespace,
+				"--from-literal=secret="+fleetApprovalSecretValue)
+			_, err = utils.Run(cmd)
+			Expect(err).NotTo(HaveOccurred(), "Failed to create trussium-fleet-approval Secret")
+
 			harnessImageRepo := os.Getenv("HARNESS_E2E_IMAGE_REPO")
 			harnessImageTag := os.Getenv("HARNESS_E2E_IMAGE_TAG")
 			if harnessImageTag == "" {
@@ -2144,7 +2152,17 @@ spec:
 `, mcpSandboxImageRepo, mcpSandboxImageTag)
 			}
 
-			harnessSection := "  harness:\n    enabled: true\n    codingModel: qwen2.5-coder:32b\n"
+			harnessSection := `  harness:
+    enabled: true
+    codingModel: qwen2.5-coder:32b
+    persistence:
+      enabled: true
+    fleet:
+      enabled: true
+      approvalSecretRef:
+        name: trussium-fleet-approval
+        key: secret
+`
 			if harnessImageRepo != "" {
 				harnessSection = fmt.Sprintf(`  harness:
     enabled: true
@@ -2153,6 +2171,13 @@ spec:
       tag: %s
       pullPolicy: IfNotPresent
     codingModel: qwen2.5-coder:32b
+    persistence:
+      enabled: true
+    fleet:
+      enabled: true
+      approvalSecretRef:
+        name: trussium-fleet-approval
+        key: secret
 `, harnessImageRepo, harnessImageTag)
 			}
 
@@ -2273,6 +2298,75 @@ spec:
 					g.Expect(err).NotTo(HaveOccurred())
 					g.Expect(output).To(Equal("True"))
 				}, 3*time.Minute, 2*time.Second).Should(Succeed())
+			}
+
+			if harnessImageRepo != "" && mcpSandboxImageRepo != "" {
+				nodeID := harnessRuntimeName + "-mcp-sandbox"
+				harnessLabel := fmt.Sprintf("app.kubernetes.io/name=trussium-agent-harness,app.kubernetes.io/instance=%s", harnessRuntimeName)
+
+				getHarnessPod := func(g Gomega) string {
+					cmd := exec.Command("kubectl", "get", "pods", "-l", harnessLabel, "-n", harnessNamespace, "-o", "jsonpath={.items[0].metadata.name}")
+					output, err := utils.Run(cmd)
+					g.Expect(err).NotTo(HaveOccurred())
+					g.Expect(strings.TrimSpace(output)).NotTo(BeEmpty())
+					return strings.TrimSpace(output)
+				}
+
+				By("verifying GET /api/nodes returns the auto-registered MCP sandbox node without leaking secrets")
+				Eventually(func(g Gomega) {
+					podName := getHarnessPod(g)
+					cmd := exec.Command("kubectl", "exec", "-n", harnessNamespace, podName, "-c", "harness", "--",
+						"python", "-c", "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:8787/api/nodes').read().decode())")
+					output, err := utils.Run(cmd)
+					g.Expect(err).NotTo(HaveOccurred())
+					g.Expect(output).To(ContainSubstring(nodeID))
+					g.Expect(output).NotTo(ContainSubstring("e2e-sandbox-token"))
+					g.Expect(output).NotTo(ContainSubstring(fleetApprovalSecretValue))
+				}, 2*time.Minute, 2*time.Second).Should(Succeed())
+
+				By("verifying POST /api/nodes/<node>/test succeeds with online: true")
+				Eventually(func(g Gomega) {
+					podName := getHarnessPod(g)
+					py := fmt.Sprintf("import urllib.request; req=urllib.request.Request('http://127.0.0.1:8787/api/nodes/%s/test', method='POST'); print(urllib.request.urlopen(req).read().decode())", nodeID)
+					cmd := exec.Command("kubectl", "exec", "-n", harnessNamespace, podName, "-c", "harness", "--", "python", "-c", py)
+					output, err := utils.Run(cmd)
+					g.Expect(err).NotTo(HaveOccurred())
+					var resp struct {
+						Node struct {
+							Online bool `json:"online"`
+						} `json:"node"`
+					}
+					g.Expect(json.Unmarshal([]byte(strings.TrimSpace(output)), &resp)).To(Succeed())
+					g.Expect(resp.Node.Online).To(BeTrue(), "node test response: %s", output)
+				}, 2*time.Minute, 2*time.Second).Should(Succeed())
+
+				By("deleting the Harness Pod and verifying the registered node persists after restart")
+				var oldPod string
+				Eventually(func(g Gomega) {
+					oldPod = getHarnessPod(g)
+				}, 30*time.Second, 2*time.Second).Should(Succeed())
+				cmd = exec.Command("kubectl", "delete", "pod", oldPod, "-n", harnessNamespace)
+				_, err = utils.Run(cmd)
+				Expect(err).NotTo(HaveOccurred(), "Failed to delete Harness Pod")
+
+				Eventually(func(g Gomega) {
+					newPod := getHarnessPod(g)
+					g.Expect(newPod).NotTo(Equal(oldPod))
+					cmd := exec.Command("kubectl", "get", "pod", newPod, "-n", harnessNamespace,
+						"-o", "jsonpath={.status.conditions[?(@.type=='Ready')].status}")
+					output, err := utils.Run(cmd)
+					g.Expect(err).NotTo(HaveOccurred())
+					g.Expect(output).To(Equal("True"))
+				}, 3*time.Minute, 2*time.Second).Should(Succeed())
+
+				Eventually(func(g Gomega) {
+					podName := getHarnessPod(g)
+					cmd := exec.Command("kubectl", "exec", "-n", harnessNamespace, podName, "-c", "harness", "--",
+						"python", "-c", "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:8787/api/nodes').read().decode())")
+					output, err := utils.Run(cmd)
+					g.Expect(err).NotTo(HaveOccurred())
+					g.Expect(output).To(ContainSubstring(nodeID))
+				}, 2*time.Minute, 2*time.Second).Should(Succeed())
 			}
 
 			By("disabling harness and verifying <name>-harness resources are cleaned up")

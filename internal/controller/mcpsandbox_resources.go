@@ -105,8 +105,9 @@ func buildMCPSandboxDeployment(runtimeResource *runtimev1alpha1.TrussiumRuntime)
 
 	env := []corev1.EnvVar{
 		{Name: "WORKSPACE_ROOT", Value: mcpSandboxWorkspaceMount},
+		{Name: "SANDBOX_NODE_ID", Value: name},
 		{
-			Name: "MCP_SANDBOX_TOKEN",
+			Name: mcpSandboxTokenEnvName,
 			ValueFrom: &corev1.EnvVarSource{
 				SecretKeyRef: &corev1.SecretKeySelector{
 					LocalObjectReference: corev1.LocalObjectReference{Name: secretName},
@@ -304,6 +305,11 @@ func buildMCPSandboxNetworkPolicy(runtimeResource *runtimev1alpha1.TrussiumRunti
 						{
 							PodSelector: &metav1.LabelSelector{
 								MatchLabels: runtimeSelectorLabels(runtimeResource),
+							},
+						},
+						{
+							PodSelector: &metav1.LabelSelector{
+								MatchLabels: harnessSelectorLabels(runtimeResource),
 							},
 						},
 					},

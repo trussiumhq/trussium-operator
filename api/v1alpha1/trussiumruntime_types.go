@@ -474,6 +474,49 @@ type HarnessNetworkPolicySpec struct {
 	Enabled *bool `json:"enabled,omitempty"`
 }
 
+// HarnessPersistenceSpec configures durable storage for agent harness state
+// (database and fleet node registry).
+type HarnessPersistenceSpec struct {
+	// Enabled mounts a PersistentVolumeClaim at /var/lib/trussium-harness and
+	// uses the Recreate Deployment strategy.
+	// +optional
+	Enabled bool `json:"enabled,omitempty"`
+
+	// ExistingClaim uses a pre-created PVC instead of creating one.
+	// +optional
+	// +kubebuilder:validation:Pattern=`^$|^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$`
+	ExistingClaim string `json:"existingClaim,omitempty"`
+
+	// StorageClassName selects a StorageClass for a generated PVC. Empty uses the
+	// cluster default StorageClass.
+	// +optional
+	StorageClassName *string `json:"storageClassName,omitempty"`
+
+	// Size is the requested capacity for a generated PVC (default 1Gi).
+	// +optional
+	// +kubebuilder:default="1Gi"
+	// +kubebuilder:validation:Pattern=`^[1-9][0-9]*(Ki|Mi|Gi|Ti|Pi|Ei)$`
+	Size string `json:"size,omitempty"`
+}
+
+// HarnessFleetSpec configures fleet node registry seeding on the agent harness.
+type HarnessFleetSpec struct {
+	// Enabled enables fleet mode configuration on the agent harness.
+	// +optional
+	Enabled bool `json:"enabled,omitempty"`
+
+	// AutoRegisterMCPSandbox seeds the managed MCPSandbox into fleet_nodes.json
+	// via an initContainer when mcpSandbox.enabled is true (default true).
+	// +optional
+	// +kubebuilder:default=true
+	AutoRegisterMCPSandbox *bool `json:"autoRegisterMCPSandbox,omitempty"`
+
+	// ApprovalSecretRef references the Secret key providing FLEET_APPROVAL_SECRET
+	// for the seeded MCP sandbox node. Defaults to mcpSandbox.approvalState.secretRef.
+	// +optional
+	ApprovalSecretRef *SecretKeyReference `json:"approvalSecretRef,omitempty"`
+}
+
 // HarnessSpec defines an optional containerized trussium-agent-harness deployment.
 type HarnessSpec struct {
 	// Enabled deploys trussium-agent-harness alongside the Trussium runtime when true.
@@ -508,6 +551,14 @@ type HarnessSpec struct {
 	// NetworkPolicy configures optional NetworkPolicy isolation for agent harness Pods.
 	// +optional
 	NetworkPolicy *HarnessNetworkPolicySpec `json:"networkPolicy,omitempty"`
+
+	// Persistence configures optional durable PVC storage for agent harness state.
+	// +optional
+	Persistence *HarnessPersistenceSpec `json:"persistence,omitempty"`
+
+	// Fleet configures optional fleet node registry auto-registration.
+	// +optional
+	Fleet *HarnessFleetSpec `json:"fleet,omitempty"`
 }
 
 // TrussiumRuntimeSpec defines the desired state of a Trussium runtime.
