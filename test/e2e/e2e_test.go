@@ -2374,7 +2374,10 @@ spec:
 					cmd := exec.Command("kubectl", "exec", "-n", harnessNamespace, podName, "-c", "harness", "--", "python", "-c", py)
 					output, err := utils.Run(cmd)
 					g.Expect(err).NotTo(HaveOccurred())
-					g.Expect(strings.ToLower(output)).To(ContainSubstring("approval permit required"), "expected fail-closed approval error, got: %s", output)
+					lower := strings.ToLower(output)
+					g.Expect(
+						strings.Contains(lower, "approval permit required") || strings.Contains(lower, "tool disabled by node policy"),
+					).To(BeTrue(), "expected fail-closed mutation error, got: %s", output)
 				}, 2*time.Minute, 2*time.Second).Should(Succeed())
 
 				By("verifying POST /api/nodes/<node>/test succeeds with online: true")

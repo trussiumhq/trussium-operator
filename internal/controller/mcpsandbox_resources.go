@@ -131,7 +131,7 @@ func buildMCPSandboxDeployment(runtimeResource *runtimev1alpha1.TrussiumRuntime)
 		state := spec.ApprovalState
 		if state.SecretRef != nil {
 			env = append(env, corev1.EnvVar{
-				Name: "SANDBOX_FLEET_APPROVAL_SECRET",
+				Name: envSandboxFleetApprovalSecret,
 				ValueFrom: &corev1.EnvVarSource{SecretKeyRef: &corev1.SecretKeySelector{
 					LocalObjectReference: corev1.LocalObjectReference{Name: state.SecretRef.Name}, Key: state.SecretRef.Key,
 				}},
@@ -151,7 +151,7 @@ func buildMCPSandboxDeployment(runtimeResource *runtimev1alpha1.TrussiumRuntime)
 	if !approvalSecretAdded {
 		if approvalRef := harnessFleetApprovalSecretRef(runtimeResource); approvalRef != nil {
 			env = append(env, corev1.EnvVar{
-				Name: "SANDBOX_FLEET_APPROVAL_SECRET",
+				Name: envSandboxFleetApprovalSecret,
 				ValueFrom: &corev1.EnvVarSource{SecretKeyRef: &corev1.SecretKeySelector{
 					LocalObjectReference: corev1.LocalObjectReference{Name: approvalRef.Name}, Key: approvalRef.Key,
 				}},

@@ -21,6 +21,8 @@ const (
 	testSandboxName              = "sbx-test"
 	testSandboxRepoName          = "sbx-repo"
 	testSandboxDefaultBranchName = "sbx-default-branch"
+	testSandboxFleetName         = "sbx-fleet"
+	testSandboxTokenSecretName   = "sandbox-token"
 )
 
 func newSandboxTestScheme() *runtime.Scheme {
@@ -171,7 +173,7 @@ func TestTrussiumSandboxReconcilerGitCloneInitContainer(t *testing.T) {
 	}
 	tokenEnv, ok := envVarByName(initC.Env, "GIT_TOKEN")
 	if !ok || tokenEnv.ValueFrom == nil || tokenEnv.ValueFrom.SecretKeyRef == nil ||
-		tokenEnv.ValueFrom.SecretKeyRef.Name != "git-creds" || tokenEnv.ValueFrom.SecretKeyRef.Key != "token" {
+		tokenEnv.ValueFrom.SecretKeyRef.Name != "git-creds" || tokenEnv.ValueFrom.SecretKeyRef.Key != mcpSandboxDefaultSecretKey {
 		t.Fatalf("expected GIT_TOKEN from SecretKeyRef git-creds/token, got %+v (present=%v)", tokenEnv, ok)
 	}
 
@@ -233,7 +235,7 @@ func TestTrussiumSandboxReconcilerFleetWiring(t *testing.T) {
 
 	sbx := &runtimev1alpha1.TrussiumSandbox{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:              "sbx-fleet",
+			Name:              testSandboxFleetName,
 			Namespace:         testTrussiumNamespace,
 			CreationTimestamp: metav1.Now(),
 		},
@@ -242,12 +244,12 @@ func TestTrussiumSandboxReconcilerFleetWiring(t *testing.T) {
 			EnforceNetworkPolicy: true,
 			HarnessRef:           &runtimev1alpha1.NamedReference{Name: "my-harness"},
 			TokenSecretRef: &runtimev1alpha1.SecretKeyReference{
-				Name: "sandbox-token",
-				Key:  "token",
+				Name: testSandboxTokenSecretName,
+				Key:  mcpSandboxDefaultSecretKey,
 			},
 			ApprovalSecretRef: &runtimev1alpha1.SecretKeyReference{
 				Name: "sandbox-approval",
-				Key:  "secret",
+				Key:  testSecretKey,
 			},
 		},
 	}
@@ -260,13 +262,13 @@ func TestTrussiumSandboxReconcilerFleetWiring(t *testing.T) {
 
 	rec := &TrussiumSandboxReconciler{Client: cl, Scheme: scheme}
 	if _, err := rec.Reconcile(context.Background(), ctrl.Request{
-		NamespacedName: types.NamespacedName{Name: "sbx-fleet", Namespace: testTrussiumNamespace},
+		NamespacedName: types.NamespacedName{Name: testSandboxFleetName, Namespace: testTrussiumNamespace},
 	}); err != nil {
 		t.Fatalf("reconcile failed: %v", err)
 	}
 
 	var pod corev1.Pod
-	if err := cl.Get(context.Background(), types.NamespacedName{Name: "sbx-fleet", Namespace: testTrussiumNamespace}, &pod); err != nil {
+	if err := cl.Get(context.Background(), types.NamespacedName{Name: testSandboxFleetName, Namespace: testTrussiumNamespace}, &pod); err != nil {
 		t.Fatalf("expected pod: %v", err)
 	}
 	if len(pod.Spec.Containers) != 1 {
@@ -276,18 +278,18 @@ func TestTrussiumSandboxReconcilerFleetWiring(t *testing.T) {
 
 	tokenEnv, ok := envVarByName(sandboxEnv, "MCP_SANDBOX_TOKEN")
 	if !ok || tokenEnv.ValueFrom == nil || tokenEnv.ValueFrom.SecretKeyRef == nil ||
-		tokenEnv.ValueFrom.SecretKeyRef.Name != "sandbox-token" || tokenEnv.ValueFrom.SecretKeyRef.Key != "token" {
+		tokenEnv.ValueFrom.SecretKeyRef.Name != testSandboxTokenSecretName || tokenEnv.ValueFrom.SecretKeyRef.Key != mcpSandboxDefaultSecretKey {
 		t.Fatalf("expected MCP_SANDBOX_TOKEN from SecretKeyRef sandbox-token/token, got %+v (present=%v)", tokenEnv, ok)
 	}
 
-	approvalEnv, ok := envVarByName(sandboxEnv, "SANDBOX_FLEET_APPROVAL_SECRET")
+	approvalEnv, ok := envVarByName(sandboxEnv, envSandboxFleetApprovalSecret)
 	if !ok || approvalEnv.ValueFrom == nil || approvalEnv.ValueFrom.SecretKeyRef == nil ||
-		approvalEnv.ValueFrom.SecretKeyRef.Name != "sandbox-approval" || approvalEnv.ValueFrom.SecretKeyRef.Key != "secret" {
+		approvalEnv.ValueFrom.SecretKeyRef.Name != "sandbox-approval" || approvalEnv.ValueFrom.SecretKeyRef.Key != testSecretKey {
 		t.Fatalf("expected SANDBOX_FLEET_APPROVAL_SECRET from SecretKeyRef sandbox-approval/secret, got %+v (present=%v)", approvalEnv, ok)
 	}
 
 	var np networkingv1.NetworkPolicy
-	if err := cl.Get(context.Background(), types.NamespacedName{Name: "sbx-fleet", Namespace: testTrussiumNamespace}, &np); err != nil {
+	if err := cl.Get(context.Background(), types.NamespacedName{Name: testSandboxFleetName, Namespace: testTrussiumNamespace}, &np); err != nil {
 		t.Fatalf("expected networkpolicy: %v", err)
 	}
 	if len(np.Spec.Ingress) != 1 {
@@ -301,7 +303,7 @@ func TestTrussiumSandboxReconcilerFleetWiring(t *testing.T) {
 		t.Fatalf("expected 1 podSelector peer, got %+v", rule.From)
 	}
 	gotLabels := rule.From[0].PodSelector.MatchLabels
-	if gotLabels["app.kubernetes.io/name"] != "trussium-agent-harness" ||
+	if gotLabels["app.kubernetes.io/name"] != harnessAppName ||
 		gotLabels["app.kubernetes.io/instance"] != "my-harness" {
 		t.Fatalf("unexpected harness ingress peer labels: %+v", gotLabels)
 	}

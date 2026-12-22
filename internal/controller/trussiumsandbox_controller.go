@@ -20,9 +20,10 @@ import (
 )
 
 const (
-	defaultSandboxGitImage     = "alpine/git:latest"
-	sandboxWorkspaceVolumeName = "workspace"
-	sandboxWorkspaceMountPath  = "/workspace"
+	defaultSandboxGitImage        = "alpine/git:latest"
+	sandboxWorkspaceVolumeName    = "workspace"
+	sandboxWorkspaceMountPath     = "/workspace"
+	envSandboxFleetApprovalSecret = "SANDBOX_FLEET_APPROVAL_SECRET"
 )
 
 const gitCloneScript = `set -eu
@@ -148,7 +149,7 @@ func (r *TrussiumSandboxReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 			}
 			if sbx.Spec.ApprovalSecretRef != nil && sbx.Spec.ApprovalSecretRef.Name != "" && sbx.Spec.ApprovalSecretRef.Key != "" {
 				sandboxEnv = append(sandboxEnv, corev1.EnvVar{
-					Name: "SANDBOX_FLEET_APPROVAL_SECRET",
+					Name: envSandboxFleetApprovalSecret,
 					ValueFrom: &corev1.EnvVarSource{
 						SecretKeyRef: &corev1.SecretKeySelector{
 							LocalObjectReference: corev1.LocalObjectReference{Name: sbx.Spec.ApprovalSecretRef.Name},
@@ -200,7 +201,7 @@ func (r *TrussiumSandboxReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 				ingressRule.From = []networkingv1.NetworkPolicyPeer{{
 					PodSelector: &metav1.LabelSelector{
 						MatchLabels: map[string]string{
-							"app.kubernetes.io/name":     "trussium-agent-harness",
+							"app.kubernetes.io/name":     harnessAppName,
 							"app.kubernetes.io/instance": sbx.Spec.HarnessRef.Name,
 						},
 					},

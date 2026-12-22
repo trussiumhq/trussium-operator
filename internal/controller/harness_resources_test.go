@@ -271,7 +271,7 @@ func TestBuildHarnessPersistenceAndFleetSeed(t *testing.T) {
 		Enabled: true,
 		ApprovalSecretRef: &runtimev1alpha1.SecretKeyReference{
 			Name: "fleet-approval",
-			Key:  "secret",
+			Key:  testSecretKey,
 		},
 	}
 
