@@ -106,7 +106,7 @@ func buildMCPSandboxDeployment(runtimeResource *runtimev1alpha1.TrussiumRuntime)
 	env := []corev1.EnvVar{
 		{Name: "WORKSPACE_ROOT", Value: mcpSandboxWorkspaceMount},
 		{
-			Name: "MCP_SANDBOX_TOKEN",
+			Name: mcpSandboxTokenEnvName,
 			ValueFrom: &corev1.EnvVarSource{
 				SecretKeyRef: &corev1.SecretKeySelector{
 					LocalObjectReference: corev1.LocalObjectReference{Name: secretName},

@@ -33,7 +33,10 @@ import (
 	runtimev1alpha1 "github.com/trussiumhq/trussium-operator/api/v1alpha1"
 )
 
-const testHarnessName = "demo-harness"
+const (
+	testHarnessName         = "demo-harness"
+	testCustomSandboxSecret = "custom-sandbox-secret"
+)
 
 func findEnvVar(env []corev1.EnvVar, name string) (corev1.EnvVar, bool) {
 	for _, e := range env {
@@ -58,7 +61,7 @@ func newTestHarnessRuntime() *runtimev1alpha1.TrussiumRuntime {
 				Enabled: true,
 				Port:    ptr.To(int32(8088)),
 				SecretRef: &runtimev1alpha1.SecretKeyReference{
-					Name: "custom-sandbox-secret",
+					Name: testCustomSandboxSecret,
 					Key:  "api-token",
 				},
 			},
@@ -124,7 +127,7 @@ func TestBuildHarnessDeploymentEnv(t *testing.T) {
 	}
 	tokenEnv, ok := findEnvVar(env, "MCP_SANDBOX_TOKEN")
 	if !ok || tokenEnv.ValueFrom == nil || tokenEnv.ValueFrom.SecretKeyRef == nil ||
-		tokenEnv.ValueFrom.SecretKeyRef.Name != "custom-sandbox-secret" || tokenEnv.ValueFrom.SecretKeyRef.Key != "api-token" {
+		tokenEnv.ValueFrom.SecretKeyRef.Name != testCustomSandboxSecret || tokenEnv.ValueFrom.SecretKeyRef.Key != "api-token" {
 		t.Fatalf("unexpected MCP_SANDBOX_TOKEN env: %+v (ok=%t)", tokenEnv, ok)
 	}
 }
@@ -299,7 +302,7 @@ func TestBuildHarnessPersistenceAndFleetSeed(t *testing.T) {
 		t.Fatalf("expected readOnlyRootFilesystem=true on initContainer, got %+v", ic.SecurityContext)
 	}
 	tokenEnv, ok := findEnvVar(ic.Env, "MCP_SANDBOX_TOKEN")
-	if !ok || tokenEnv.ValueFrom == nil || tokenEnv.ValueFrom.SecretKeyRef == nil || tokenEnv.ValueFrom.SecretKeyRef.Name != "custom-sandbox-secret" {
+	if !ok || tokenEnv.ValueFrom == nil || tokenEnv.ValueFrom.SecretKeyRef == nil || tokenEnv.ValueFrom.SecretKeyRef.Name != testCustomSandboxSecret {
 		t.Fatalf("unexpected MCP_SANDBOX_TOKEN on initContainer: %+v", tokenEnv)
 	}
 	approvalEnv, ok := findEnvVar(ic.Env, "FLEET_APPROVAL_SECRET")

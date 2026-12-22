@@ -31,15 +31,18 @@ import (
 )
 
 const (
-	harnessDefaultRepo   = "ghcr.io/trussiumhq/trussium-agent-harness"
-	harnessDefaultTag    = "v0.48.0"
-	harnessContainerName = "harness"
-	harnessHTTPPort      = int32(8787)
-	harnessDataMount     = "/var/lib/trussium-harness"
-	harnessDBPath        = harnessDataMount + "/harness.db"
-	harnessFleetFilePath = harnessDataMount + "/fleet_nodes.json"
-	harnessTmpMount      = "/tmp"
-	harnessSeedScript    = `import json, os, tempfile
+	harnessDefaultRepo     = "ghcr.io/trussiumhq/trussium-agent-harness"
+	harnessDefaultTag      = "v0.48.0"
+	harnessContainerName   = "harness"
+	harnessHTTPPort        = int32(8787)
+	harnessDataVolumeName  = "data"
+	harnessTmpVolumeName   = "tmp"
+	harnessDataMount       = "/var/lib/trussium-harness"
+	harnessDBPath          = harnessDataMount + "/harness.db"
+	harnessFleetFilePath   = harnessDataMount + "/fleet_nodes.json"
+	harnessTmpMount        = "/tmp"
+	mcpSandboxTokenEnvName = "MCP_SANDBOX_TOKEN"
+	harnessSeedScript      = `import json, os, tempfile
 path = os.environ["TRUSSIUM_HARNESS_FLEET_FILE"]
 node_id = os.environ["MCP_SANDBOX_NODE_ID"]
 data = {}
@@ -198,7 +201,7 @@ func buildHarnessDeployment(runtimeResource *runtimev1alpha1.TrussiumRuntime) *a
 				Value: fmt.Sprintf("http://%s.%s.svc.cluster.local:%d", mcpSandboxName(runtimeResource), runtimeResource.Namespace, desiredMCPSandboxPort(sandbox)),
 			},
 			corev1.EnvVar{
-				Name: "MCP_SANDBOX_TOKEN",
+				Name: mcpSandboxTokenEnvName,
 				ValueFrom: &corev1.EnvVarSource{
 					SecretKeyRef: &corev1.SecretKeySelector{
 						LocalObjectReference: corev1.LocalObjectReference{Name: secretName},
@@ -227,7 +230,7 @@ func buildHarnessDeployment(runtimeResource *runtimev1alpha1.TrussiumRuntime) *a
 	}
 
 	dataVolume := corev1.Volume{
-		Name:         "data",
+		Name:         harnessDataVolumeName,
 		VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}},
 	}
 	var strategy appsv1.DeploymentStrategy
@@ -258,7 +261,7 @@ func buildHarnessDeployment(runtimeResource *runtimev1alpha1.TrussiumRuntime) *a
 				Value: fmt.Sprintf("http://%s.%s.svc.cluster.local:%d", mcpSandboxName(runtimeResource), runtimeResource.Namespace, desiredMCPSandboxPort(sandbox)),
 			},
 			{
-				Name: "MCP_SANDBOX_TOKEN",
+				Name: mcpSandboxTokenEnvName,
 				ValueFrom: &corev1.EnvVarSource{
 					SecretKeyRef: &corev1.SecretKeySelector{
 						LocalObjectReference: corev1.LocalObjectReference{Name: secretName},
@@ -292,8 +295,8 @@ func buildHarnessDeployment(runtimeResource *runtimev1alpha1.TrussiumRuntime) *a
 			},
 			Env: initEnv,
 			VolumeMounts: []corev1.VolumeMount{
-				{Name: "data", MountPath: harnessDataMount},
-				{Name: "tmp", MountPath: harnessTmpMount},
+				{Name: harnessDataVolumeName, MountPath: harnessDataMount},
+				{Name: harnessTmpVolumeName, MountPath: harnessTmpMount},
 			},
 		})
 	}
@@ -346,14 +349,14 @@ func buildHarnessDeployment(runtimeResource *runtimev1alpha1.TrussiumRuntime) *a
 							ReadinessProbe: probe,
 							Resources:      resources,
 							VolumeMounts: []corev1.VolumeMount{
-								{Name: "data", MountPath: harnessDataMount},
-								{Name: "tmp", MountPath: harnessTmpMount},
+								{Name: harnessDataVolumeName, MountPath: harnessDataMount},
+								{Name: harnessTmpVolumeName, MountPath: harnessTmpMount},
 							},
 						},
 					},
 					Volumes: []corev1.Volume{
 						dataVolume,
-						{Name: "tmp", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}},
+						{Name: harnessTmpVolumeName, VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}},
 					},
 				},
 			},
