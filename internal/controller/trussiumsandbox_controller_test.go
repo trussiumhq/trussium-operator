@@ -178,6 +178,66 @@ func TestTrussiumSandboxReconcilerGitCloneInitContainer(t *testing.T) {
 	if len(initC.Args) == 0 || !strings.Contains(initC.Args[0], `--branch "$GIT_BRANCH"`) || !strings.Contains(initC.Args[0], "/workspace") {
 		t.Fatalf("expected git clone script with branch and /workspace target, got %+v", initC.Args)
 	}
+	if _, ok := envVarByName(pod.Spec.Containers[0].Env, "SANDBOX_REVIEW_TOKEN"); ok {
+		t.Fatal("expected review authentication to be absent on an unannotated sandbox")
+	}
+	if pod.Spec.Containers[0].VolumeMounts[0].SubPath != "" || pod.Spec.SecurityContext != nil {
+		t.Fatal("expected an unannotated sandbox to retain the original workspace mount and user settings")
+	}
+}
+
+func TestTrussiumSandboxHostedReviewMountAndCredentials(t *testing.T) {
+	scheme := newSandboxTestScheme()
+	sbx := &runtimev1alpha1.TrussiumSandbox{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:        "sbx-review",
+			Namespace:   testTrussiumNamespace,
+			Annotations: map[string]string{"runtime.trussium.io/workspace-review": "true"},
+		},
+		Spec: runtimev1alpha1.TrussiumSandboxSpec{RepoURL: "https://github.com/trussiumhq/trussium.git"},
+	}
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(sbx).WithStatusSubresource(sbx).Build()
+	rec := &TrussiumSandboxReconciler{Client: cl, Scheme: scheme}
+	key := types.NamespacedName{Name: sbx.Name, Namespace: sbx.Namespace}
+	ctx := context.Background()
+	if _, err := rec.Reconcile(ctx, ctrl.Request{NamespacedName: key}); err != nil {
+		t.Fatalf("reconcile failed: %v", err)
+	}
+	var pod corev1.Pod
+	if err := cl.Get(ctx, key, &pod); err != nil {
+		t.Fatalf("expected pod: %v", err)
+	}
+	security := pod.Spec.SecurityContext
+	if security == nil || security.RunAsNonRoot == nil || !*security.RunAsNonRoot ||
+		security.RunAsUser == nil || *security.RunAsUser != 10001 ||
+		security.RunAsGroup == nil || *security.RunAsGroup != 10001 ||
+		security.FSGroup == nil || *security.FSGroup != 10001 {
+		t.Fatalf("expected both containers to share nonroot UID/GID 10001, got %+v", security)
+	}
+	if len(pod.Spec.InitContainers) != 1 || len(pod.Spec.Containers) != 1 {
+		t.Fatalf("expected a clone and runtime container, got %+v", pod.Spec)
+	}
+	clone := pod.Spec.InitContainers[0]
+	runtime := pod.Spec.Containers[0]
+	target, ok := envVarByName(clone.Env, "GIT_CLONE_TARGET")
+	if !ok || target.Value != "/workspace/checkout" {
+		t.Fatalf("expected Git to own the checkout directory, got %+v", target)
+	}
+	if _, ok := envVarByName(clone.Env, "SANDBOX_REVIEW_TOKEN"); ok {
+		t.Fatal("the clone container must not receive the review credential")
+	}
+	if len(runtime.VolumeMounts) != 1 || runtime.VolumeMounts[0].MountPath != "/workspace" ||
+		runtime.VolumeMounts[0].SubPath != "checkout" {
+		t.Fatalf("expected the checkout to be mounted at /workspace, got %+v", runtime.VolumeMounts)
+	}
+	review, ok := envVarByName(runtime.Env, "SANDBOX_REVIEW_TOKEN")
+	if !ok || review.Value != "" || review.ValueFrom == nil || review.ValueFrom.SecretKeyRef == nil {
+		t.Fatalf("expected SANDBOX_REVIEW_TOKEN to use a Secret reference, got %+v", review.ValueFrom)
+	}
+	ref := review.ValueFrom.SecretKeyRef
+	if ref.Name != "sbx-review-review-token" || ref.Key != "token" || (ref.Optional != nil && *ref.Optional) {
+		t.Fatalf("expected a required per-sandbox review token reference, got %+v", ref)
+	}
 }
 
 func TestTrussiumSandboxReconcilerGitCloneWithoutBranchAndCustomImage(t *testing.T) {
