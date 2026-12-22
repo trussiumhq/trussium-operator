@@ -198,7 +198,7 @@ func buildHarnessDeployment(runtimeResource *runtimev1alpha1.TrussiumRuntime) *a
 		env = append(env,
 			corev1.EnvVar{
 				Name:  "MCP_SANDBOX_URL",
-				Value: fmt.Sprintf("http://%s.%s.svc.cluster.local:%d", mcpSandboxName(runtimeResource), runtimeResource.Namespace, desiredMCPSandboxPort(sandbox)),
+				Value: fmt.Sprintf("http://%s.%s.svc.cluster.local:%d/v1/mcp", mcpSandboxName(runtimeResource), runtimeResource.Namespace, desiredMCPSandboxPort(sandbox)),
 			},
 			corev1.EnvVar{
 				Name: mcpSandboxTokenEnvName,
@@ -258,7 +258,7 @@ func buildHarnessDeployment(runtimeResource *runtimev1alpha1.TrussiumRuntime) *a
 			{Name: "MCP_SANDBOX_NODE_ID", Value: mcpSandboxName(runtimeResource)},
 			{
 				Name:  "MCP_SANDBOX_URL",
-				Value: fmt.Sprintf("http://%s.%s.svc.cluster.local:%d", mcpSandboxName(runtimeResource), runtimeResource.Namespace, desiredMCPSandboxPort(sandbox)),
+				Value: fmt.Sprintf("http://%s.%s.svc.cluster.local:%d/v1/mcp", mcpSandboxName(runtimeResource), runtimeResource.Namespace, desiredMCPSandboxPort(sandbox)),
 			},
 			{
 				Name: mcpSandboxTokenEnvName,

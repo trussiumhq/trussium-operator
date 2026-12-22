@@ -42,6 +42,7 @@ const (
 	testTrussiumNamespace     = "trussium-system"
 	testNodeApprovalSecretRef = "node-approval"
 	testSecretKey             = "secret"
+	testApprovalSecretEnvName = "SANDBOX_FLEET_APPROVAL_SECRET"
 )
 
 func TestBuildMCPSandboxResources(t *testing.T) {
@@ -70,7 +71,7 @@ func TestBuildMCPSandboxResources(t *testing.T) {
 		t.Fatal("expected SCREENSHOT_MAX_DIM=1024 env var")
 	}
 	for _, e := range dep.Spec.Template.Spec.Containers[0].Env {
-		if e.Name == "SANDBOX_APPROVAL_STATE_PATH" || e.Name == "SANDBOX_FLEET_APPROVAL_SECRET" {
+		if e.Name == "SANDBOX_APPROVAL_STATE_PATH" || e.Name == testApprovalSecretEnvName {
 			t.Fatalf("approval state must be absent by default, found env %q", e.Name)
 		}
 	}
@@ -83,6 +84,44 @@ func TestBuildMCPSandboxResources(t *testing.T) {
 	np := buildMCPSandboxNetworkPolicy(rt)
 	if np.Name != testMCPSandboxName || len(np.Spec.Ingress) != 1 || len(np.Spec.Egress) != 2 {
 		t.Fatalf("unexpected NetworkPolicy spec: %+v", np.Spec)
+	}
+}
+
+func TestBuildMCPSandboxApprovalSecretFromHarnessFleet(t *testing.T) {
+	rt := &runtimev1alpha1.TrussiumRuntime{
+		ObjectMeta: metav1.ObjectMeta{Name: testTrussiumRuntimeName, Namespace: testTrussiumNamespace},
+		Spec: runtimev1alpha1.TrussiumRuntimeSpec{
+			Harness: &runtimev1alpha1.HarnessSpec{
+				Enabled: true,
+				Fleet: &runtimev1alpha1.HarnessFleetSpec{
+					Enabled: true,
+					ApprovalSecretRef: &runtimev1alpha1.SecretKeyReference{
+						Name: testNodeApprovalSecretRef,
+						Key:  testSecretKey,
+					},
+				},
+			},
+			MCPSandbox: &runtimev1alpha1.MCPSandboxSpec{
+				Enabled: true,
+			},
+		},
+	}
+
+	dep := buildMCPSandboxDeployment(rt)
+	env := dep.Spec.Template.Spec.Containers[0].Env
+	var count int
+	for _, e := range env {
+		if e.Name == testApprovalSecretEnvName {
+			count++
+			if e.ValueFrom == nil || e.ValueFrom.SecretKeyRef == nil ||
+				e.ValueFrom.SecretKeyRef.Name != testNodeApprovalSecretRef ||
+				e.ValueFrom.SecretKeyRef.Key != testSecretKey {
+				t.Fatalf("unexpected SANDBOX_FLEET_APPROVAL_SECRET env: %+v", e)
+			}
+		}
+	}
+	if count != 1 {
+		t.Fatalf("expected exactly 1 SANDBOX_FLEET_APPROVAL_SECRET env var, got %d", count)
 	}
 }
 
@@ -129,7 +168,7 @@ func TestReconcileMCPSandboxLifecycle(t *testing.T) {
 	}
 	var sawApprovalSecret, sawStatePath bool
 	for _, env := range dep.Spec.Template.Spec.Containers[0].Env {
-		if env.Name == "SANDBOX_FLEET_APPROVAL_SECRET" && env.ValueFrom != nil && env.ValueFrom.SecretKeyRef != nil && env.ValueFrom.SecretKeyRef.Name == testNodeApprovalSecretRef {
+		if env.Name == testApprovalSecretEnvName && env.ValueFrom != nil && env.ValueFrom.SecretKeyRef != nil && env.ValueFrom.SecretKeyRef.Name == testNodeApprovalSecretRef {
 			sawApprovalSecret = true
 		}
 		if env.Name == "SANDBOX_APPROVAL_STATE_PATH" && env.Value == mcpSandboxStatePath {

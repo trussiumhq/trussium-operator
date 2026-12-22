@@ -118,7 +118,7 @@ func TestBuildHarnessDeploymentEnv(t *testing.T) {
 		"TRUSSIUM_HARNESS_FLEET_FILE": harnessFleetFilePath,
 		"TRUSSIUM_CODING_MODEL":       "qwen2.5-coder:32b",
 		"TRUSSIUM_VISION_MODEL":       "llama3.2-vision:11b",
-		"MCP_SANDBOX_URL":             "http://demo-mcp-sandbox.trussium-system.svc.cluster.local:8088",
+		"MCP_SANDBOX_URL":             "http://demo-mcp-sandbox.trussium-system.svc.cluster.local:8088/v1/mcp",
 	}
 	for k, want := range expected {
 		if got, ok := findEnvVar(env, k); !ok || got.Value != want {
@@ -312,5 +312,10 @@ func TestBuildHarnessPersistenceAndFleetSeed(t *testing.T) {
 	nodeIDEnv, ok := findEnvVar(ic.Env, "MCP_SANDBOX_NODE_ID")
 	if !ok || nodeIDEnv.Value != "demo-mcp-sandbox" {
 		t.Fatalf("unexpected MCP_SANDBOX_NODE_ID on initContainer: %+v", nodeIDEnv)
+	}
+	mcpURLEnv, ok := findEnvVar(ic.Env, "MCP_SANDBOX_URL")
+	wantMCPURL := "http://demo-mcp-sandbox.trussium-system.svc.cluster.local:8088/v1/mcp"
+	if !ok || mcpURLEnv.Value != wantMCPURL {
+		t.Fatalf("expected MCP_SANDBOX_URL=%q on initContainer, got %+v (ok=%t)", wantMCPURL, mcpURLEnv, ok)
 	}
 }
