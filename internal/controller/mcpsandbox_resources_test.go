@@ -42,6 +42,7 @@ const (
 	testTrussiumNamespace     = "trussium-system"
 	testNodeApprovalSecretRef = "node-approval"
 	testSecretKey             = "secret"
+	testApprovalSecretEnvName = "SANDBOX_FLEET_APPROVAL_SECRET"
 )
 
 func TestBuildMCPSandboxResources(t *testing.T) {
@@ -70,7 +71,7 @@ func TestBuildMCPSandboxResources(t *testing.T) {
 		t.Fatal("expected SCREENSHOT_MAX_DIM=1024 env var")
 	}
 	for _, e := range dep.Spec.Template.Spec.Containers[0].Env {
-		if e.Name == "SANDBOX_APPROVAL_STATE_PATH" || e.Name == "SANDBOX_FLEET_APPROVAL_SECRET" {
+		if e.Name == "SANDBOX_APPROVAL_STATE_PATH" || e.Name == testApprovalSecretEnvName {
 			t.Fatalf("approval state must be absent by default, found env %q", e.Name)
 		}
 	}
@@ -110,7 +111,7 @@ func TestBuildMCPSandboxApprovalSecretFromHarnessFleet(t *testing.T) {
 	env := dep.Spec.Template.Spec.Containers[0].Env
 	var count int
 	for _, e := range env {
-		if e.Name == "SANDBOX_FLEET_APPROVAL_SECRET" {
+		if e.Name == testApprovalSecretEnvName {
 			count++
 			if e.ValueFrom == nil || e.ValueFrom.SecretKeyRef == nil ||
 				e.ValueFrom.SecretKeyRef.Name != testNodeApprovalSecretRef ||
@@ -167,7 +168,7 @@ func TestReconcileMCPSandboxLifecycle(t *testing.T) {
 	}
 	var sawApprovalSecret, sawStatePath bool
 	for _, env := range dep.Spec.Template.Spec.Containers[0].Env {
-		if env.Name == "SANDBOX_FLEET_APPROVAL_SECRET" && env.ValueFrom != nil && env.ValueFrom.SecretKeyRef != nil && env.ValueFrom.SecretKeyRef.Name == testNodeApprovalSecretRef {
+		if env.Name == testApprovalSecretEnvName && env.ValueFrom != nil && env.ValueFrom.SecretKeyRef != nil && env.ValueFrom.SecretKeyRef.Name == testNodeApprovalSecretRef {
 			sawApprovalSecret = true
 		}
 		if env.Name == "SANDBOX_APPROVAL_STATE_PATH" && env.Value == mcpSandboxStatePath {

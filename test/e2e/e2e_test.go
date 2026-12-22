@@ -2243,7 +2243,7 @@ spec:
 				g.Expect(envMap).To(HaveKeyWithValue("TRUSSIUM_URL", fmt.Sprintf("http://%s.%s.svc.cluster.local:9000", harnessRuntimeName, harnessNamespace)))
 				g.Expect(envMap).To(HaveKeyWithValue("TRUSSIUM_HARNESS_DB", "/var/lib/trussium-harness/harness.db"))
 				g.Expect(envMap).To(HaveKeyWithValue("TRUSSIUM_CODING_MODEL", "qwen2.5-coder:32b"))
-				g.Expect(envMap).To(HaveKeyWithValue("MCP_SANDBOX_URL", fmt.Sprintf("http://%s-mcp-sandbox.%s.svc.cluster.local:8080", harnessRuntimeName, harnessNamespace)))
+				g.Expect(envMap).To(HaveKeyWithValue("MCP_SANDBOX_URL", fmt.Sprintf("http://%s-mcp-sandbox.%s.svc.cluster.local:8080/v1/mcp", harnessRuntimeName, harnessNamespace)))
 				g.Expect(sandboxSecretName).To(Equal("trussium-mcp-sandbox"))
 				g.Expect(sandboxSecretKey).To(Equal("token"))
 			}, 2*time.Minute, 2*time.Second).Should(Succeed())
