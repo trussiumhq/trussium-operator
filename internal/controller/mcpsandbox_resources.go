@@ -306,6 +306,11 @@ func buildMCPSandboxNetworkPolicy(runtimeResource *runtimev1alpha1.TrussiumRunti
 								MatchLabels: runtimeSelectorLabels(runtimeResource),
 							},
 						},
+						{
+							PodSelector: &metav1.LabelSelector{
+								MatchLabels: harnessSelectorLabels(runtimeResource),
+							},
+						},
 					},
 					Ports: []networkingv1.NetworkPolicyPort{
 						{Protocol: &tcp, Port: &sandboxPort},

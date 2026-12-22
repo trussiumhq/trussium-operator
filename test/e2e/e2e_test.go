@@ -2335,7 +2335,7 @@ spec:
 						Online bool `json:"online"`
 					}
 					g.Expect(json.Unmarshal([]byte(strings.TrimSpace(output)), &resp)).To(Succeed())
-					g.Expect(resp.Online).To(BeTrue())
+					g.Expect(resp.Online).To(BeTrue(), "node test response: %s", output)
 				}, 2*time.Minute, 2*time.Second).Should(Succeed())
 
 				By("deleting the Harness Pod and verifying the registered node persists after restart")
