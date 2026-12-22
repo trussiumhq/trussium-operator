@@ -110,11 +110,12 @@ func TestBuildHarnessDeploymentEnv(t *testing.T) {
 	env := dep.Spec.Template.Spec.Containers[0].Env
 
 	expected := map[string]string{
-		"TRUSSIUM_URL":          "http://demo.trussium-system.svc.cluster.local:9000",
-		"TRUSSIUM_HARNESS_DB":   harnessDBPath,
-		"TRUSSIUM_CODING_MODEL": "qwen2.5-coder:32b",
-		"TRUSSIUM_VISION_MODEL": "llama3.2-vision:11b",
-		"MCP_SANDBOX_URL":       "http://demo-mcp-sandbox.trussium-system.svc.cluster.local:8088",
+		"TRUSSIUM_URL":                "http://demo.trussium-system.svc.cluster.local:9000",
+		"TRUSSIUM_HARNESS_DB":         harnessDBPath,
+		"TRUSSIUM_HARNESS_FLEET_FILE": harnessFleetFilePath,
+		"TRUSSIUM_CODING_MODEL":       "qwen2.5-coder:32b",
+		"TRUSSIUM_VISION_MODEL":       "llama3.2-vision:11b",
+		"MCP_SANDBOX_URL":             "http://demo-mcp-sandbox.trussium-system.svc.cluster.local:8088",
 	}
 	for k, want := range expected {
 		if got, ok := findEnvVar(env, k); !ok || got.Value != want {
@@ -255,5 +256,58 @@ func TestReconcileHarnessLifecycle(t *testing.T) {
 	}
 	if err := c.Get(ctx, key, &networkingv1.NetworkPolicy{}); err == nil {
 		t.Fatal("expected NetworkPolicy to remain deleted when disabled")
+	}
+}
+
+func TestBuildHarnessPersistenceAndFleetSeed(t *testing.T) {
+	rt := newTestHarnessRuntime()
+	rt.Spec.Harness.Persistence = &runtimev1alpha1.HarnessPersistenceSpec{
+		Enabled: true,
+	}
+	rt.Spec.Harness.Fleet = &runtimev1alpha1.HarnessFleetSpec{
+		Enabled: true,
+		ApprovalSecretRef: &runtimev1alpha1.SecretKeyReference{
+			Name: "fleet-approval",
+			Key:  "secret",
+		},
+	}
+
+	dep := buildHarnessDeployment(rt)
+	if dep.Spec.Strategy.Type != appsv1.RecreateDeploymentStrategyType {
+		t.Fatalf("expected Recreate strategy, got %q", dep.Spec.Strategy.Type)
+	}
+
+	var dataVol *corev1.Volume
+	for i := range dep.Spec.Template.Spec.Volumes {
+		if dep.Spec.Template.Spec.Volumes[i].Name == "data" {
+			dataVol = &dep.Spec.Template.Spec.Volumes[i]
+			break
+		}
+	}
+	if dataVol == nil || dataVol.PersistentVolumeClaim == nil || dataVol.PersistentVolumeClaim.ClaimName != "demo-harness-data" {
+		t.Fatalf("expected data PVC demo-harness-data, got %+v", dataVol)
+	}
+
+	if len(dep.Spec.Template.Spec.InitContainers) != 1 {
+		t.Fatalf("expected 1 initContainer, got %d", len(dep.Spec.Template.Spec.InitContainers))
+	}
+	ic := dep.Spec.Template.Spec.InitContainers[0]
+	if ic.Name != "seed-fleet-nodes" {
+		t.Fatalf("expected initContainer seed-fleet-nodes, got %q", ic.Name)
+	}
+	if ic.SecurityContext == nil || ic.SecurityContext.ReadOnlyRootFilesystem == nil || !*ic.SecurityContext.ReadOnlyRootFilesystem {
+		t.Fatalf("expected readOnlyRootFilesystem=true on initContainer, got %+v", ic.SecurityContext)
+	}
+	tokenEnv, ok := findEnvVar(ic.Env, "MCP_SANDBOX_TOKEN")
+	if !ok || tokenEnv.ValueFrom == nil || tokenEnv.ValueFrom.SecretKeyRef == nil || tokenEnv.ValueFrom.SecretKeyRef.Name != "custom-sandbox-secret" {
+		t.Fatalf("unexpected MCP_SANDBOX_TOKEN on initContainer: %+v", tokenEnv)
+	}
+	approvalEnv, ok := findEnvVar(ic.Env, "FLEET_APPROVAL_SECRET")
+	if !ok || approvalEnv.ValueFrom == nil || approvalEnv.ValueFrom.SecretKeyRef == nil || approvalEnv.ValueFrom.SecretKeyRef.Name != "fleet-approval" {
+		t.Fatalf("unexpected FLEET_APPROVAL_SECRET on initContainer: %+v", approvalEnv)
+	}
+	nodeIDEnv, ok := findEnvVar(ic.Env, "MCP_SANDBOX_NODE_ID")
+	if !ok || nodeIDEnv.Value != "demo-mcp-sandbox" {
+		t.Fatalf("unexpected MCP_SANDBOX_NODE_ID on initContainer: %+v", nodeIDEnv)
 	}
 }

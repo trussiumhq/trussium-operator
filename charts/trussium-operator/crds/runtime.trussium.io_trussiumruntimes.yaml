@@ -110,6 +110,43 @@ spec:
                     description: Enabled deploys trussium-agent-harness alongside
                       the Trussium runtime when true.
                     type: boolean
+                  fleet:
+                    description: Fleet configures optional fleet node registry auto-registration.
+                    properties:
+                      approvalSecretRef:
+                        description: |-
+                          ApprovalSecretRef references the Secret key providing FLEET_APPROVAL_SECRET
+                          for the seeded MCP sandbox node. Defaults to mcpSandbox.approvalState.secretRef.
+                        properties:
+                          key:
+                            description: Key is the key containing the credential
+                              value.
+                            maxLength: 253
+                            minLength: 1
+                            pattern: ^[A-Za-z0-9._-]+$
+                            type: string
+                          name:
+                            description: Name is the Secret name in the TrussiumRuntime
+                              namespace.
+                            maxLength: 253
+                            minLength: 1
+                            pattern: ^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$
+                            type: string
+                        required:
+                        - key
+                        - name
+                        type: object
+                      autoRegisterMCPSandbox:
+                        default: true
+                        description: |-
+                          AutoRegisterMCPSandbox seeds the managed MCPSandbox into fleet_nodes.json
+                          via an initContainer when mcpSandbox.enabled is true (default true).
+                        type: boolean
+                      enabled:
+                        description: Enabled enables fleet mode configuration on the
+                          agent harness.
+                        type: boolean
+                    type: object
                   image:
                     description: Image overrides the agent harness container image
                       (defaults to ghcr.io/trussiumhq/trussium-agent-harness:v0.48.0).
@@ -163,6 +200,32 @@ spec:
                         description: Enabled creates a NetworkPolicy isolating the
                           agent harness when true (default true).
                         type: boolean
+                    type: object
+                  persistence:
+                    description: Persistence configures optional durable PVC storage
+                      for agent harness state.
+                    properties:
+                      enabled:
+                        description: |-
+                          Enabled mounts a PersistentVolumeClaim at /var/lib/trussium-harness and
+                          uses the Recreate Deployment strategy.
+                        type: boolean
+                      existingClaim:
+                        description: ExistingClaim uses a pre-created PVC instead
+                          of creating one.
+                        pattern: ^$|^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$
+                        type: string
+                      size:
+                        default: 1Gi
+                        description: Size is the requested capacity for a generated
+                          PVC (default 1Gi).
+                        pattern: ^[1-9][0-9]*(Ki|Mi|Gi|Ti|Pi|Ei)$
+                        type: string
+                      storageClassName:
+                        description: |-
+                          StorageClassName selects a StorageClass for a generated PVC. Empty uses the
+                          cluster default StorageClass.
+                        type: string
                     type: object
                   port:
                     default: 8787

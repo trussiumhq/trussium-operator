@@ -22,6 +22,7 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/utils/ptr"
@@ -36,7 +37,38 @@ const (
 	harnessHTTPPort      = int32(8787)
 	harnessDataMount     = "/var/lib/trussium-harness"
 	harnessDBPath        = harnessDataMount + "/harness.db"
+	harnessFleetFilePath = harnessDataMount + "/fleet_nodes.json"
 	harnessTmpMount      = "/tmp"
+	harnessSeedScript    = `import json, os, tempfile
+path = os.environ["TRUSSIUM_HARNESS_FLEET_FILE"]
+node_id = os.environ["MCP_SANDBOX_NODE_ID"]
+data = {}
+if os.path.exists(path):
+    with open(path, "r", encoding="utf-8") as f:
+        data = json.load(f)
+data[node_id] = {
+    "node_id": node_id,
+    "mcp_url": os.environ["MCP_SANDBOX_URL"],
+    "mcp_token": os.environ["MCP_SANDBOX_TOKEN"],
+    "approval_secret": os.environ.get("FLEET_APPROVAL_SECRET", ""),
+    "tags": ["kubernetes"],
+    "policy": "ask-first",
+    "online": False,
+    "last_seen": None,
+    "capabilities": [],
+}
+os.makedirs(os.path.dirname(path), exist_ok=True)
+fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path))
+try:
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=2)
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, path)
+except Exception:
+    if os.path.exists(tmp):
+        os.unlink(tmp)
+    raise
+`
 )
 
 func harnessName(runtimeResource *runtimev1alpha1.TrussiumRuntime) string {
@@ -84,6 +116,47 @@ func harnessNetworkPolicyEnabled(spec *runtimev1alpha1.HarnessSpec) bool {
 	return true
 }
 
+func harnessDataClaimName(runtimeResource *runtimev1alpha1.TrussiumRuntime) string {
+	return harnessName(runtimeResource) + "-data"
+}
+
+func buildHarnessDataPVC(runtimeResource *runtimev1alpha1.TrussiumRuntime) (*corev1.PersistentVolumeClaim, error) {
+	persistence := runtimeResource.Spec.Harness.Persistence
+	size := persistence.Size
+	if size == "" {
+		size = "1Gi"
+	}
+	quantity, err := resource.ParseQuantity(size)
+	if err != nil {
+		return nil, fmt.Errorf("invalid harness persistence storage size %q: %w", size, err)
+	}
+	claim := &corev1.PersistentVolumeClaim{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      harnessDataClaimName(runtimeResource),
+			Namespace: runtimeResource.Namespace,
+			Labels:    harnessLabels(runtimeResource),
+		},
+		Spec: corev1.PersistentVolumeClaimSpec{
+			AccessModes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce},
+			Resources:   corev1.VolumeResourceRequirements{Requests: corev1.ResourceList{corev1.ResourceStorage: quantity}},
+		},
+	}
+	if persistence.StorageClassName != nil && *persistence.StorageClassName != "" {
+		claim.Spec.StorageClassName = persistence.StorageClassName
+	}
+	return claim, nil
+}
+
+func harnessFleetApprovalSecretRef(runtimeResource *runtimev1alpha1.TrussiumRuntime) *runtimev1alpha1.SecretKeyReference {
+	if runtimeResource.Spec.Harness != nil && runtimeResource.Spec.Harness.Fleet != nil && runtimeResource.Spec.Harness.Fleet.ApprovalSecretRef != nil {
+		return runtimeResource.Spec.Harness.Fleet.ApprovalSecretRef
+	}
+	if runtimeResource.Spec.MCPSandbox != nil && runtimeResource.Spec.MCPSandbox.ApprovalState != nil && runtimeResource.Spec.MCPSandbox.ApprovalState.SecretRef != nil {
+		return runtimeResource.Spec.MCPSandbox.ApprovalState.SecretRef
+	}
+	return nil
+}
+
 func buildHarnessDeployment(runtimeResource *runtimev1alpha1.TrussiumRuntime) *appsv1.Deployment {
 	spec := runtimeResource.Spec.Harness
 	name := harnessName(runtimeResource)
@@ -99,6 +172,10 @@ func buildHarnessDeployment(runtimeResource *runtimev1alpha1.TrussiumRuntime) *a
 		{
 			Name:  "TRUSSIUM_HARNESS_DB",
 			Value: harnessDBPath,
+		},
+		{
+			Name:  "TRUSSIUM_HARNESS_FLEET_FILE",
+			Value: harnessFleetFilePath,
 		},
 	}
 	if spec != nil && spec.CodingModel != "" {
@@ -149,6 +226,78 @@ func buildHarnessDeployment(runtimeResource *runtimev1alpha1.TrussiumRuntime) *a
 		FailureThreshold: 3,
 	}
 
+	dataVolume := corev1.Volume{
+		Name:         "data",
+		VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}},
+	}
+	var strategy appsv1.DeploymentStrategy
+	if spec != nil && spec.Persistence != nil && spec.Persistence.Enabled {
+		claimName := spec.Persistence.ExistingClaim
+		if claimName == "" {
+			claimName = harnessDataClaimName(runtimeResource)
+		}
+		dataVolume.VolumeSource = corev1.VolumeSource{
+			PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{
+				ClaimName: claimName,
+			},
+		}
+		strategy = appsv1.DeploymentStrategy{Type: appsv1.RecreateDeploymentStrategyType}
+	}
+
+	var initContainers []corev1.Container
+	if spec != nil && spec.Fleet != nil && spec.Fleet.Enabled &&
+		runtimeResource.Spec.MCPSandbox != nil && runtimeResource.Spec.MCPSandbox.Enabled &&
+		(spec.Fleet.AutoRegisterMCPSandbox == nil || *spec.Fleet.AutoRegisterMCPSandbox) {
+		sandbox := runtimeResource.Spec.MCPSandbox
+		secretName, secretKey := desiredMCPSandboxSecretRef(sandbox)
+		initEnv := []corev1.EnvVar{
+			{Name: "TRUSSIUM_HARNESS_FLEET_FILE", Value: harnessFleetFilePath},
+			{Name: "MCP_SANDBOX_NODE_ID", Value: mcpSandboxName(runtimeResource)},
+			{
+				Name:  "MCP_SANDBOX_URL",
+				Value: fmt.Sprintf("http://%s.%s.svc.cluster.local:%d", mcpSandboxName(runtimeResource), runtimeResource.Namespace, desiredMCPSandboxPort(sandbox)),
+			},
+			{
+				Name: "MCP_SANDBOX_TOKEN",
+				ValueFrom: &corev1.EnvVarSource{
+					SecretKeyRef: &corev1.SecretKeySelector{
+						LocalObjectReference: corev1.LocalObjectReference{Name: secretName},
+						Key:                  secretKey,
+					},
+				},
+			},
+		}
+		if approvalRef := harnessFleetApprovalSecretRef(runtimeResource); approvalRef != nil {
+			initEnv = append(initEnv, corev1.EnvVar{
+				Name: "FLEET_APPROVAL_SECRET",
+				ValueFrom: &corev1.EnvVarSource{
+					SecretKeyRef: &corev1.SecretKeySelector{
+						LocalObjectReference: corev1.LocalObjectReference{Name: approvalRef.Name},
+						Key:                  approvalRef.Key,
+					},
+				},
+			})
+		}
+		initContainers = append(initContainers, corev1.Container{
+			Name:            "seed-fleet-nodes",
+			Image:           image,
+			ImagePullPolicy: pullPolicy,
+			Command:         []string{"python", "-c", harnessSeedScript},
+			SecurityContext: &corev1.SecurityContext{
+				AllowPrivilegeEscalation: ptr.To(false),
+				ReadOnlyRootFilesystem:   ptr.To(true),
+				Capabilities: &corev1.Capabilities{
+					Drop: []corev1.Capability{capabilityAll},
+				},
+			},
+			Env: initEnv,
+			VolumeMounts: []corev1.VolumeMount{
+				{Name: "data", MountPath: harnessDataMount},
+				{Name: "tmp", MountPath: harnessTmpMount},
+			},
+		})
+	}
+
 	return &appsv1.Deployment{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      name,
@@ -157,6 +306,7 @@ func buildHarnessDeployment(runtimeResource *runtimev1alpha1.TrussiumRuntime) *a
 		},
 		Spec: appsv1.DeploymentSpec{
 			Replicas: ptr.To(int32(1)),
+			Strategy: strategy,
 			Selector: &metav1.LabelSelector{MatchLabels: selector},
 			Template: corev1.PodTemplateSpec{
 				ObjectMeta: metav1.ObjectMeta{Labels: selector},
@@ -171,6 +321,7 @@ func buildHarnessDeployment(runtimeResource *runtimev1alpha1.TrussiumRuntime) *a
 							Type: corev1.SeccompProfileTypeRuntimeDefault,
 						},
 					},
+					InitContainers: initContainers,
 					Containers: []corev1.Container{
 						{
 							Name:            harnessContainerName,
@@ -201,7 +352,7 @@ func buildHarnessDeployment(runtimeResource *runtimev1alpha1.TrussiumRuntime) *a
 						},
 					},
 					Volumes: []corev1.Volume{
-						{Name: "data", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}},
+						dataVolume,
 						{Name: "tmp", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}},
 					},
 				},
