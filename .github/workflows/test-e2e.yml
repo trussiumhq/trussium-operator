@@ -18,6 +18,20 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Checkout trussium-agent-harness
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: trussiumhq/trussium-agent-harness
+          path: trussium-agent-harness
+          persist-credentials: false
+
+      - name: Checkout trussium-mcp-sandbox
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: trussiumhq/trussium-mcp-sandbox
+          path: trussium-mcp-sandbox
+          persist-credentials: false
+
       - name: Setup Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -32,7 +46,20 @@ jobs:
       - name: Verify kind installation
         run: kind version
 
+      - name: Build and load harness and mcp-sandbox images into kind
+        run: |
+          docker build -t ghcr.io/trussiumhq/trussium-agent-harness:e2e ./trussium-agent-harness
+          docker build -t ghcr.io/trussiumhq/trussium-mcp-sandbox:e2e ./trussium-mcp-sandbox
+          make setup-test-e2e
+          kind load docker-image ghcr.io/trussiumhq/trussium-agent-harness:e2e --name trussium-operator-test-e2e
+          kind load docker-image ghcr.io/trussiumhq/trussium-mcp-sandbox:e2e --name trussium-operator-test-e2e
+
       - name: Running Test e2e
+        env:
+          HARNESS_E2E_IMAGE_REPO: ghcr.io/trussiumhq/trussium-agent-harness
+          HARNESS_E2E_IMAGE_TAG: e2e
+          MCP_SANDBOX_E2E_IMAGE_REPO: ghcr.io/trussiumhq/trussium-mcp-sandbox
+          MCP_SANDBOX_E2E_IMAGE_TAG: e2e
         run: |
           go mod tidy
           make test-e2e

@@ -2115,6 +2115,47 @@ spec:
 				_, _ = utils.Run(cleanupCmd)
 			})
 
+			By("creating the trussium-mcp-sandbox Secret for MCP_SANDBOX_TOKEN")
+			cmd = exec.Command("kubectl", "create", "secret", "generic", "trussium-mcp-sandbox",
+				"-n", harnessNamespace,
+				"--from-literal=token=e2e-sandbox-token")
+			_, err = utils.Run(cmd)
+			Expect(err).NotTo(HaveOccurred(), "Failed to create trussium-mcp-sandbox Secret")
+
+			harnessImageRepo := os.Getenv("HARNESS_E2E_IMAGE_REPO")
+			harnessImageTag := os.Getenv("HARNESS_E2E_IMAGE_TAG")
+			if harnessImageTag == "" {
+				harnessImageTag = "e2e"
+			}
+			mcpSandboxImageRepo := os.Getenv("MCP_SANDBOX_E2E_IMAGE_REPO")
+			mcpSandboxImageTag := os.Getenv("MCP_SANDBOX_E2E_IMAGE_TAG")
+			if mcpSandboxImageTag == "" {
+				mcpSandboxImageTag = "e2e"
+			}
+
+			mcpSandboxSection := "  mcpSandbox:\n    enabled: true\n"
+			if mcpSandboxImageRepo != "" {
+				mcpSandboxSection = fmt.Sprintf(`  mcpSandbox:
+    enabled: true
+    image:
+      repository: %s
+      tag: %s
+      pullPolicy: IfNotPresent
+`, mcpSandboxImageRepo, mcpSandboxImageTag)
+			}
+
+			harnessSection := "  harness:\n    enabled: true\n    codingModel: qwen2.5-coder:32b\n"
+			if harnessImageRepo != "" {
+				harnessSection = fmt.Sprintf(`  harness:
+    enabled: true
+    image:
+      repository: %s
+      tag: %s
+      pullPolicy: IfNotPresent
+    codingModel: qwen2.5-coder:32b
+`, harnessImageRepo, harnessImageTag)
+			}
+
 			By("creating the TrussiumRuntime CR with harness and mcpSandbox enabled")
 			manifest := fmt.Sprintf(`apiVersion: runtime.trussium.io/v1alpha1
 kind: TrussiumRuntime
@@ -2129,12 +2170,7 @@ spec:
   provider:
     type: openai
     model: test-model
-  mcpSandbox:
-    enabled: true
-  harness:
-    enabled: true
-    codingModel: qwen2.5-coder:32b
-`, harnessRuntimeName, harnessNamespace, runtimeImageRepository, initialRuntimeImageTag)
+%s%s`, harnessRuntimeName, harnessNamespace, runtimeImageRepository, initialRuntimeImageTag, mcpSandboxSection, harnessSection)
 			cmd = exec.Command("kubectl", "apply", "-f", "-")
 			cmd.Stdin = strings.NewReader(manifest)
 			_, err = utils.Run(cmd)
@@ -2207,6 +2243,37 @@ spec:
 				g.Expect(err).NotTo(HaveOccurred())
 				g.Expect(output).To(Equal(fmt.Sprintf("http://%s.%s.svc.cluster.local:8787", harnessResource, harnessNamespace)))
 			}, 1*time.Minute, 2*time.Second).Should(Succeed())
+
+			if harnessImageRepo != "" {
+				By("waiting for <name>-harness Pod to become Ready and status.harnessReady to be true")
+				Eventually(func(g Gomega) {
+					cmd := exec.Command("kubectl", "get", "pods",
+						"-l", fmt.Sprintf("app.kubernetes.io/name=trussium-agent-harness,app.kubernetes.io/instance=%s", harnessRuntimeName),
+						"-n", harnessNamespace,
+						"-o", "jsonpath={.items[0].status.conditions[?(@.type=='Ready')].status}")
+					output, err := utils.Run(cmd)
+					g.Expect(err).NotTo(HaveOccurred())
+					g.Expect(output).To(Equal("True"))
+
+					cmd = exec.Command("kubectl", "get", "trussiumruntime", harnessRuntimeName, "-n", harnessNamespace, "-o", "jsonpath={.status.harnessReady}")
+					output, err = utils.Run(cmd)
+					g.Expect(err).NotTo(HaveOccurred())
+					g.Expect(output).To(Equal("true"))
+				}, 3*time.Minute, 2*time.Second).Should(Succeed())
+			}
+
+			if mcpSandboxImageRepo != "" {
+				By("waiting for <name>-mcp-sandbox Pod to become Ready")
+				Eventually(func(g Gomega) {
+					cmd := exec.Command("kubectl", "get", "pods",
+						"-l", fmt.Sprintf("app.kubernetes.io/name=trussium-mcp-sandbox,app.kubernetes.io/instance=%s", harnessRuntimeName),
+						"-n", harnessNamespace,
+						"-o", "jsonpath={.items[0].status.conditions[?(@.type=='Ready')].status}")
+					output, err := utils.Run(cmd)
+					g.Expect(err).NotTo(HaveOccurred())
+					g.Expect(output).To(Equal("True"))
+				}, 3*time.Minute, 2*time.Second).Should(Succeed())
+			}
 
 			By("disabling harness and verifying <name>-harness resources are cleaned up")
 			cmd = exec.Command("kubectl", "patch", "trussiumruntime", harnessRuntimeName, "-n", harnessNamespace, "--type=merge", "-p", `{"spec":{"harness":{"enabled":false}}}`)
