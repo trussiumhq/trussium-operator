@@ -407,6 +407,10 @@ func TestTrussiumSandboxReconcilerHarnessAutoRegisterAndDeregister(t *testing.T)
 		Spec: runtimev1alpha1.TrussiumSandboxSpec{
 			ProjectID:  "proj-autoreg",
 			HarnessRef: &runtimev1alpha1.NamedReference{Name: testSandboxHarnessName},
+			TLS: &runtimev1alpha1.TrussiumSandboxTLSSpec{
+				ServerSecretRef: runtimev1alpha1.NamedReference{Name: "sandbox-server-cert"},
+			},
+			AllowInsecureHTTP: true, // TLS takes precedence; no insecure acknowledgement is sent.
 			TokenSecretRef: &runtimev1alpha1.SecretKeyReference{
 				Name: testSandboxTokenSecretName,
 				Key:  mcpSandboxDefaultSecretKey,
@@ -443,14 +447,28 @@ func TestTrussiumSandboxReconcilerHarnessAutoRegisterAndDeregister(t *testing.T)
 	if gotPostHost != expectedHost || gotPostPath != "/api/nodes" {
 		t.Fatalf("unexpected POST target: host=%q path=%q", gotPostHost, gotPostPath)
 	}
-	expectedMCPURL := "http://sbx-autoreg." + testTrussiumNamespace + ".svc.cluster.local:8080/v1/mcp"
+	expectedMCPURL := "https://sbx-autoreg." + testTrussiumNamespace + ".svc.cluster.local:8080/v1/mcp"
 	if gotPostBody.NodeID != testSandboxAutoRegName ||
 		gotPostBody.MCPURL != expectedMCPURL ||
 		gotPostBody.MCPToken != "tok-123" ||
 		gotPostBody.ApprovalSecret != "appr-456" ||
-		!gotPostBody.ConfirmInsecureHTTP ||
+		gotPostBody.ConfirmInsecureHTTP ||
 		len(gotPostBody.Tags) != 2 || gotPostBody.Tags[0] != "kubernetes" || gotPostBody.Tags[1] != "sandbox" {
 		t.Fatalf("unexpected registration payload: %+v", gotPostBody)
+	}
+	var sandboxPod corev1.Pod
+	if err := cl.Get(context.Background(), nn, &sandboxPod); err != nil {
+		t.Fatalf("expected sandbox pod: %v", err)
+	}
+	container := sandboxPod.Spec.Containers[0]
+	if !hasVolumeMount(container.VolumeMounts, sandboxTLSVolumeName, sandboxTLSMountPath) {
+		t.Fatalf("expected TLS Secret mount %s at %s, got %+v", sandboxTLSVolumeName, sandboxTLSMountPath, container.VolumeMounts)
+	}
+	if cert, ok := envVarByName(container.Env, "SANDBOX_TLS_CERTFILE"); !ok || cert.Value != sandboxTLSMountPath+"/tls.crt" {
+		t.Fatalf("unexpected SANDBOX_TLS_CERTFILE env: %+v", cert)
+	}
+	if key, ok := envVarByName(container.Env, "SANDBOX_TLS_KEYFILE"); !ok || key.Value != sandboxTLSMountPath+"/tls.key" {
+		t.Fatalf("unexpected SANDBOX_TLS_KEYFILE env: %+v", key)
 	}
 
 	var updated runtimev1alpha1.TrussiumSandbox
