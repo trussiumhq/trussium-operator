@@ -19,3 +19,4 @@ boundaries for the Trussium Operator.
 - [0005 — Use Status Conditions and Transition Events](0005-use-status-conditions-and-transition-events.md)
 - [0006 — Enforce a Production Runtime Workload Contract](0006-enforce-production-runtime-workload-contract.md)
 - [0007 — Observe Runtime Upgrades Through Deployment Status](0007-observe-upgrades-through-deployment-status.md)
+- [0008 — Keep managed MCP Sandbox traffic inside Kubernetes](0008-managed-mcp-sandbox-kubernetes-boundary.md)

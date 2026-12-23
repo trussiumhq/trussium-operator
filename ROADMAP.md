@@ -525,3 +525,18 @@ contracts.
 - Machine-readable compatibility source of truth
 - Release and rollback gates for cross-repository changes
 - Runtime, chart, and operator coordination guidance
+
+### Milestone O12 — Kubernetes MCP Sandbox worker
+
+**Status:** In progress
+
+- Deploy an MCP Sandbox as an Operator-managed worker with stable Kubernetes
+  Service DNS, no pod mDNS, Secret references for credentials, and optional
+  TLS/CA trust.
+- Support explicit Harness registration and network policy scoping without
+  making discovery an authorization mechanism.
+- Use Kubernetes image rollout and health checks for worker updates; LAN relay
+  updates are for workstation workers only.
+- Validate the real Harness-to-worker request in Kind and keep HTTP test
+  fixtures explicitly marked as insecure.
+- Keep GPU/TPU scheduling outside this milestone; it remains deferred.

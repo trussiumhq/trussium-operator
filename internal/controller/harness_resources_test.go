@@ -18,6 +18,7 @@ package controller
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -129,6 +130,51 @@ func TestBuildHarnessDeploymentEnv(t *testing.T) {
 	if !ok || tokenEnv.ValueFrom == nil || tokenEnv.ValueFrom.SecretKeyRef == nil ||
 		tokenEnv.ValueFrom.SecretKeyRef.Name != testCustomSandboxSecret || tokenEnv.ValueFrom.SecretKeyRef.Key != "api-token" {
 		t.Fatalf("unexpected MCP_SANDBOX_TOKEN env: %+v (ok=%t)", tokenEnv, ok)
+	}
+}
+
+func TestBuildHarnessDeploymentTLSUsesHTTPSAndAppendsPrivateCA(t *testing.T) {
+	rt := newTestHarnessRuntime()
+	rt.Spec.MCPSandbox.TLS = &runtimev1alpha1.MCPSandboxTLSSpec{
+		ServerSecretRef: runtimev1alpha1.NamedReference{Name: "sandbox-tls"},
+		CASecretRef:     &runtimev1alpha1.SecretKeyReference{Name: "sandbox-ca", Key: "ca.crt"},
+	}
+	rt.Spec.Harness.AdditionalCASecretRef = &runtimev1alpha1.SecretKeyReference{Name: "extra-ca", Key: "root.pem"}
+
+	dep := buildHarnessDeployment(rt)
+	main := dep.Spec.Template.Spec.Containers[0]
+	url, ok := findEnvVar(main.Env, "MCP_SANDBOX_URL")
+	if !ok || url.Value != "https://demo-mcp-sandbox.trussium-system.svc.cluster.local:8088/v1/mcp" {
+		t.Fatalf("expected HTTPS MCP endpoint, got %+v", url)
+	}
+	for _, name := range []string{"SSL_CERT_FILE", "REQUESTS_CA_BUNDLE", "TRUSSIUM_WORKER_CA_BUNDLE"} {
+		if env, ok := findEnvVar(main.Env, name); !ok || env.Value != harnessCATrustPath {
+			t.Fatalf("expected %s to point to appended CA bundle, got %+v", name, env)
+		}
+	}
+	if len(dep.Spec.Template.Spec.InitContainers) == 0 || dep.Spec.Template.Spec.InitContainers[0].Name != "build-ca-trust-bundle" {
+		t.Fatalf("expected CA trust init container, got %+v", dep.Spec.Template.Spec.InitContainers)
+	}
+	trustInit := dep.Spec.Template.Spec.InitContainers[0]
+	if trustInit.Command[0] != "python" || !strings.Contains(trustInit.Command[2], "certifi.where()") || !strings.Contains(trustInit.Command[2], "TRUSSIUM_EXTRA_CA_FILES") {
+		t.Fatalf("CA bundle builder must retain public certifi roots and append configured CA certificates: %q", trustInit.Command[2])
+	}
+	projected := false
+	for _, volume := range dep.Spec.Template.Spec.Volumes {
+		if volume.Name != harnessCAInputVolume || volume.Projected == nil {
+			continue
+		}
+		for _, source := range volume.Projected.Sources {
+			if source.Secret != nil && source.Secret.Name == "sandbox-ca" && source.Secret.Items[0].Key == "ca.crt" {
+				projected = true
+			}
+			if source.Secret != nil && source.Secret.Name == "extra-ca" && source.Secret.Items[0].Key == "root.pem" {
+				projected = true
+			}
+		}
+	}
+	if !projected {
+		t.Fatal("expected private CA Secret keys to be projected into the Harness trust init container")
 	}
 }
 

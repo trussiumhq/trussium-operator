@@ -87,6 +87,44 @@ func TestBuildMCPSandboxResources(t *testing.T) {
 	}
 }
 
+func TestBuildMCPSandboxTLSUsesSecretAndHTTPSURL(t *testing.T) {
+	rt := &runtimev1alpha1.TrussiumRuntime{
+		ObjectMeta: metav1.ObjectMeta{Name: testTrussiumRuntimeName, Namespace: testTrussiumNamespace},
+		Spec: runtimev1alpha1.TrussiumRuntimeSpec{MCPSandbox: &runtimev1alpha1.MCPSandboxSpec{
+			Enabled: true,
+			TLS: &runtimev1alpha1.MCPSandboxTLSSpec{
+				ServerSecretRef: runtimev1alpha1.NamedReference{Name: testSandboxServerTLSSecretName},
+			},
+		}},
+	}
+	dep := buildMCPSandboxDeployment(rt)
+	container := dep.Spec.Template.Spec.Containers[0]
+	if !hasVolumeMount(container.VolumeMounts, mcpSandboxTLSSecretVolume, mcpSandboxTLSMount) {
+		t.Fatalf("expected TLS Secret mount at %s, got %+v", mcpSandboxTLSMount, container.VolumeMounts)
+	}
+	var certSecretFound bool
+	for _, volume := range dep.Spec.Template.Spec.Volumes {
+		if volume.Name == mcpSandboxTLSSecretVolume && volume.Secret != nil && volume.Secret.SecretName == testSandboxServerTLSSecretName {
+			certSecretFound = len(volume.Secret.Items) == 2 && volume.Secret.Items[0].Key == tlsCertSecretKey && volume.Secret.Items[1].Key == tlsKeySecretKey
+		}
+	}
+	if !certSecretFound {
+		t.Fatal("expected tls.crt and tls.key to be mounted from the configured Secret")
+	}
+	if cert, ok := findEnvVar(container.Env, "SANDBOX_TLS_CERTFILE"); !ok || cert.Value != mcpSandboxTLSMount+"/"+tlsCertSecretKey {
+		t.Fatalf("unexpected SANDBOX_TLS_CERTFILE: %+v", cert)
+	}
+	if key, ok := findEnvVar(container.Env, "SANDBOX_TLS_KEYFILE"); !ok || key.Value != mcpSandboxTLSMount+"/"+tlsKeySecretKey {
+		t.Fatalf("unexpected SANDBOX_TLS_KEYFILE: %+v", key)
+	}
+	if probe := container.ReadinessProbe; probe == nil || probe.HTTPGet == nil || probe.HTTPGet.Scheme != corev1.URISchemeHTTPS {
+		t.Fatalf("expected HTTPS readiness probe, got %+v", probe)
+	}
+	if got := mcpSandboxServiceURL(rt); got != "https://demo-mcp-sandbox.trussium-system.svc.cluster.local:8080/v1/mcp" {
+		t.Fatalf("expected HTTPS service URL, got %q", got)
+	}
+}
+
 func TestBuildMCPSandboxApprovalSecretFromHarnessFleet(t *testing.T) {
 	rt := &runtimev1alpha1.TrussiumRuntime{
 		ObjectMeta: metav1.ObjectMeta{Name: testTrussiumRuntimeName, Namespace: testTrussiumNamespace},

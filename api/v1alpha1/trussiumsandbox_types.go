@@ -39,6 +39,25 @@ type TrussiumSandboxSpec struct {
 	// ApprovalSecretRef references the Secret key providing SANDBOX_FLEET_APPROVAL_SECRET.
 	// +optional
 	ApprovalSecretRef *SecretKeyReference `json:"approvalSecretRef,omitempty"`
+
+	// TLS configures HTTPS on this Sandbox using the referenced server Secret.
+	// The certificate SAN must include <sandbox-name>.<namespace>.svc.cluster.local.
+	// +optional
+	TLS *TrussiumSandboxTLSSpec `json:"tls,omitempty"`
+
+	// AllowInsecureHTTP explicitly acknowledges plaintext Harness-to-Sandbox
+	// traffic when this Sandbox is registered to a Harness without TLS.
+	// Defaults to false.
+	// +optional
+	AllowInsecureHTTP bool `json:"allowInsecureHTTP,omitempty"`
+}
+
+// TrussiumSandboxTLSSpec configures the standalone Sandbox HTTPS listener.
+// Trust for its certificate must be configured on the referenced Harness.
+type TrussiumSandboxTLSSpec struct {
+	// ServerSecretRef references a Secret with standard tls.crt and tls.key keys.
+	// +kubebuilder:validation:Required
+	ServerSecretRef NamedReference `json:"serverSecretRef"`
 }
 
 // TrussiumSandboxStatus defines the observed state of TrussiumSandbox.

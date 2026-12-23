@@ -447,6 +447,17 @@ type MCPSandboxSpec struct {
 	// +optional
 	SecretRef *SecretKeyReference `json:"secretRef,omitempty"`
 
+	// TLS configures HTTPS on the MCP Sandbox. The referenced server Secret must
+	// contain tls.crt and tls.key. The certificate SAN must include the
+	// generated Kubernetes Service DNS name for this Sandbox.
+	// +optional
+	TLS *MCPSandboxTLSSpec `json:"tls,omitempty"`
+
+	// AllowInsecureHTTP explicitly permits the managed Harness to connect to this
+	// Sandbox over unencrypted HTTP when TLS is not configured. Defaults to false.
+	// +optional
+	AllowInsecureHTTP bool `json:"allowInsecureHTTP,omitempty"`
+
 	// ScreenshotMaxDim sets SCREENSHOT_MAX_DIM for downscaling high-DPI PNG screenshots.
 	// +optional
 	// +kubebuilder:validation:Minimum=64
@@ -464,6 +475,21 @@ type MCPSandboxSpec struct {
 	// ApprovalState optionally persists single-use fleet approval nonce state.
 	// +optional
 	ApprovalState *MCPSandboxApprovalStateSpec `json:"approvalState,omitempty"`
+}
+
+// MCPSandboxTLSSpec configures the MCP Sandbox server certificate and optional
+// private CA trust for the Harness.
+type MCPSandboxTLSSpec struct {
+	// ServerSecretRef references a Secret containing standard tls.crt and tls.key
+	// keys mounted into the MCP Sandbox container.
+	// +kubebuilder:validation:Required
+	ServerSecretRef NamedReference `json:"serverSecretRef"`
+
+	// CASecretRef optionally references a PEM CA certificate key used to issue
+	// the server certificate. The Harness adds this certificate to its existing
+	// public trust roots when verifying the Sandbox connection.
+	// +optional
+	CASecretRef *SecretKeyReference `json:"caSecretRef,omitempty"`
 }
 
 // HarnessNetworkPolicySpec configures ingress/egress isolation for the agent harness.
@@ -559,6 +585,11 @@ type HarnessSpec struct {
 	// Fleet configures optional fleet node registry auto-registration.
 	// +optional
 	Fleet *HarnessFleetSpec `json:"fleet,omitempty"`
+
+	// AdditionalCASecretRef optionally adds a private CA PEM certificate to the
+	// Harness trust bundle for TLS peers. Public roots are retained.
+	// +optional
+	AdditionalCASecretRef *SecretKeyReference `json:"additionalCASecretRef,omitempty"`
 }
 
 // TrussiumRuntimeSpec defines the desired state of a Trussium runtime.

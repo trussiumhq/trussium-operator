@@ -266,6 +266,16 @@ companion `<name>-mcp-sandbox` `Deployment`, `ClusterIP` `Service` (default port
 
 - `spec.mcpSandbox.image`: optional override (defaults to `ghcr.io/trussiumhq/trussium-mcp-sandbox:v0.1.1`).
 - `spec.mcpSandbox.secretRef`: Secret reference for `MCP_SANDBOX_TOKEN` (defaults to `trussium-mcp-sandbox` / `token`).
+- `spec.mcpSandbox.tls`: optional HTTPS server configuration. The referenced
+  Secret must contain `tls.crt` and `tls.key`; the certificate must have the
+  generated Service DNS name (`<name>-mcp-sandbox.<namespace>.svc.cluster.local`)
+  in its SAN. The Harness uses the HTTPS URL and adds `caSecretRef` to its
+  existing public trust roots. `spec.harness.additionalCASecretRef` can add
+  another private CA without replacing public roots.
+- `spec.mcpSandbox.allowInsecureHTTP`: explicit acknowledgement for plaintext
+  Harness-to-Sandbox traffic when TLS is not configured. It defaults to false.
+  Plain HTTP remains available for local clusters, but the Harness will not
+  silently acknowledge or use it as trusted transport.
 - `spec.mcpSandbox.screenshotMaxDim`: optional `SCREENSHOT_MAX_DIM` downscaling cap.
 - `spec.mcpSandbox.networkPolicy.enabled`: defaults to `true`.
 
@@ -307,6 +317,39 @@ Kubernetes cannot detect whether another workload also mounts that claim. This
 configures durable Sandbox permit
 replay state only; it does not provision fleet enrollment, remote access, or
 node-discovery services.
+
+Example TLS configuration for the managed Sandbox and co-deployed Harness:
+
+```yaml
+spec:
+  harness:
+    enabled: true
+    fleet:
+      enabled: true
+      autoRegisterMCPSandbox: true
+  mcpSandbox:
+    enabled: true
+    tls:
+      serverSecretRef:
+        name: demo-mcp-sandbox-tls
+      caSecretRef:
+        name: internal-ca
+        key: ca.crt
+```
+
+The server certificate Secret must have standard `tls.crt` and `tls.key` keys.
+The CA Secret key must contain PEM-encoded CA certificates. The operator mounts
+the server key only into the Sandbox and projects CA material into a Harness
+init container that builds an additive trust bundle from the image's public
+roots plus the configured private CAs. Secret values are never copied into the
+custom resource. For a standalone `TrussiumSandbox`, configure `spec.tls` and
+`spec.harnessRef`; its auto-registration URL becomes HTTPS. The Harness still
+needs to trust the issuer, configured on that Harness through
+`spec.harness.additionalCASecretRef`. `HarnessRef` currently resolves only to a
+Harness Service in the same namespace; external or cross-namespace Harness
+registration is not supported by this controller. If TLS is absent,
+`spec.allowInsecureHTTP: true` on `TrussiumSandbox` is required to explicitly
+acknowledge plaintext registration.
 
 ## Self-hosted model serving
 

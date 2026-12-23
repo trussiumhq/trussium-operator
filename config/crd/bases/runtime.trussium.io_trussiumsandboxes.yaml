@@ -41,6 +41,12 @@ spec:
             description: TrussiumSandboxSpec defines the desired state of an isolated
               per-project sandbox.
             properties:
+              allowInsecureHTTP:
+                description: |-
+                  AllowInsecureHTTP explicitly acknowledges plaintext Harness-to-Sandbox
+                  traffic when this Sandbox is registered to a Harness without TLS.
+                  Defaults to false.
+                type: boolean
               approvalSecretRef:
                 description: ApprovalSecretRef references the Secret key providing
                   SANDBOX_FLEET_APPROVAL_SECRET.
@@ -118,6 +124,28 @@ spec:
                 description: RepoURL is the Git repository cloned into WORKSPACE_ROOT
                   on startup.
                 type: string
+              tls:
+                description: |-
+                  TLS configures HTTPS on this Sandbox using the referenced server Secret.
+                  The certificate SAN must include <sandbox-name>.<namespace>.svc.cluster.local.
+                properties:
+                  serverSecretRef:
+                    description: ServerSecretRef references a Secret with standard
+                      tls.crt and tls.key keys.
+                    properties:
+                      name:
+                        description: Name is the name of the referenced object in
+                          the TrussiumRuntime namespace.
+                        maxLength: 253
+                        minLength: 1
+                        pattern: ^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$
+                        type: string
+                    required:
+                    - name
+                    type: object
+                required:
+                - serverSecretRef
+                type: object
               tokenSecretRef:
                 description: TokenSecretRef references the Secret key providing MCP_SANDBOX_TOKEN.
                 properties:

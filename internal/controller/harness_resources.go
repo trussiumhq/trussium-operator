@@ -18,6 +18,9 @@ package controller
 
 import (
 	"fmt"
+	"os"
+	"strconv"
+	"strings"
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -41,10 +44,16 @@ const (
 	harnessDBPath          = harnessDataMount + "/harness.db"
 	harnessFleetFilePath   = harnessDataMount + "/fleet_nodes.json"
 	harnessTmpMount        = "/tmp"
+	harnessCAInputVolume   = "additional-ca"
+	harnessCATrustVolume   = "ca-trust"
+	harnessCAInputMount    = "/var/run/trussium/additional-ca"
+	harnessCATrustMount    = "/var/run/trussium/ca-trust"
+	harnessCATrustPath     = harnessCATrustMount + "/ca-bundle.pem"
 	mcpSandboxTokenEnvName = "MCP_SANDBOX_TOKEN"
 	harnessSeedScript      = `import json, os, tempfile
 path = os.environ["TRUSSIUM_HARNESS_FLEET_FILE"]
 node_id = os.environ["MCP_SANDBOX_NODE_ID"]
+confirm_insecure_http = os.environ.get("MCP_SANDBOX_CONFIRM_INSECURE_HTTP", "false").lower() == "true"
 data = {}
 if os.path.exists(path):
     with open(path, "r", encoding="utf-8") as f:
@@ -54,6 +63,7 @@ data[node_id] = {
     "mcp_url": os.environ["MCP_SANDBOX_URL"],
     "mcp_token": os.environ["MCP_SANDBOX_TOKEN"],
     "approval_secret": os.environ.get("FLEET_APPROVAL_SECRET", ""),
+    "confirm_insecure_http": confirm_insecure_http,
     "tags": ["kubernetes"],
     "policy": "ask-first",
     "online": False,
@@ -71,6 +81,15 @@ except Exception:
     if os.path.exists(tmp):
         os.unlink(tmp)
     raise
+`
+	harnessTrustBundleScript = `import certifi, os
+from pathlib import Path
+parts = [Path(certifi.where()).read_bytes()]
+for path in filter(None, os.environ.get("TRUSSIUM_EXTRA_CA_FILES", "").split(os.pathsep)):
+    parts.append(Path(path).read_bytes())
+out = Path(os.environ["TRUSSIUM_CA_BUNDLE_OUTPUT"])
+out.write_bytes(b"\n".join(parts) + b"\n")
+out.chmod(0o644)
 `
 )
 
@@ -162,6 +181,65 @@ func harnessFleetApprovalSecretRef(runtimeResource *runtimev1alpha1.TrussiumRunt
 	return nil
 }
 
+func harnessAdditionalCARefs(runtimeResource *runtimev1alpha1.TrussiumRuntime) []runtimev1alpha1.SecretKeyReference {
+	refs := make([]runtimev1alpha1.SecretKeyReference, 0, 2)
+	seen := map[string]struct{}{}
+	appendRef := func(ref *runtimev1alpha1.SecretKeyReference) {
+		if ref == nil || ref.Name == "" || ref.Key == "" {
+			return
+		}
+		key := ref.Name + "/" + ref.Key
+		if _, ok := seen[key]; ok {
+			return
+		}
+		seen[key] = struct{}{}
+		refs = append(refs, *ref)
+	}
+	if runtimeResource.Spec.Harness != nil {
+		appendRef(runtimeResource.Spec.Harness.AdditionalCASecretRef)
+	}
+	if runtimeResource.Spec.MCPSandbox != nil && runtimeResource.Spec.MCPSandbox.TLS != nil {
+		appendRef(runtimeResource.Spec.MCPSandbox.TLS.CASecretRef)
+	}
+	return refs
+}
+
+func buildHarnessTrustInitContainer(runtimeResource *runtimev1alpha1.TrussiumRuntime, image string, pullPolicy corev1.PullPolicy) (corev1.Container, []corev1.Volume) {
+	refs := harnessAdditionalCARefs(runtimeResource)
+	items := make([]corev1.VolumeProjection, 0, len(refs))
+	paths := make([]string, 0, len(refs))
+	for i, ref := range refs {
+		path := fmt.Sprintf("ca-%d.pem", i)
+		items = append(items, corev1.VolumeProjection{Secret: &corev1.SecretProjection{
+			LocalObjectReference: corev1.LocalObjectReference{Name: ref.Name},
+			Items:                []corev1.KeyToPath{{Key: ref.Key, Path: path}},
+		}})
+		paths = append(paths, harnessCAInputMount+"/"+path)
+	}
+	return corev1.Container{
+		Name:            "build-ca-trust-bundle",
+		Image:           image,
+		ImagePullPolicy: pullPolicy,
+		Command:         []string{"python", "-c", harnessTrustBundleScript},
+		SecurityContext: &corev1.SecurityContext{
+			AllowPrivilegeEscalation: ptr.To(false),
+			ReadOnlyRootFilesystem:   ptr.To(true),
+			Capabilities:             &corev1.Capabilities{Drop: []corev1.Capability{capabilityAll}},
+		},
+		Env: []corev1.EnvVar{
+			{Name: "TRUSSIUM_EXTRA_CA_FILES", Value: strings.Join(paths, string(os.PathListSeparator))},
+			{Name: "TRUSSIUM_CA_BUNDLE_OUTPUT", Value: harnessCATrustPath},
+		},
+		VolumeMounts: []corev1.VolumeMount{
+			{Name: harnessCAInputVolume, MountPath: harnessCAInputMount, ReadOnly: true},
+			{Name: harnessCATrustVolume, MountPath: harnessCATrustMount},
+		},
+	}, []corev1.Volume{
+		{Name: harnessCAInputVolume, VolumeSource: corev1.VolumeSource{Projected: &corev1.ProjectedVolumeSource{Sources: items}}},
+		{Name: harnessCATrustVolume, VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}},
+	}
+}
+
 func buildHarnessDeployment(runtimeResource *runtimev1alpha1.TrussiumRuntime) *appsv1.Deployment {
 	spec := runtimeResource.Spec.Harness
 	name := harnessName(runtimeResource)
@@ -200,7 +278,7 @@ func buildHarnessDeployment(runtimeResource *runtimev1alpha1.TrussiumRuntime) *a
 		env = append(env,
 			corev1.EnvVar{
 				Name:  "MCP_SANDBOX_URL",
-				Value: fmt.Sprintf("http://%s.%s.svc.cluster.local:%d/v1/mcp", mcpSandboxName(runtimeResource), runtimeResource.Namespace, desiredMCPSandboxPort(sandbox)),
+				Value: mcpSandboxServiceURL(runtimeResource),
 			},
 			corev1.EnvVar{
 				Name: mcpSandboxTokenEnvName,
@@ -211,6 +289,19 @@ func buildHarnessDeployment(runtimeResource *runtimev1alpha1.TrussiumRuntime) *a
 					},
 				},
 			},
+		)
+	}
+	caRefs := harnessAdditionalCARefs(runtimeResource)
+	var trustVolumes []corev1.Volume
+	var trustInitContainers []corev1.Container
+	if len(caRefs) > 0 {
+		trustInit, volumes := buildHarnessTrustInitContainer(runtimeResource, image, pullPolicy)
+		trustInitContainers = append(trustInitContainers, trustInit)
+		trustVolumes = append(trustVolumes, volumes...)
+		env = append(env,
+			corev1.EnvVar{Name: "SSL_CERT_FILE", Value: harnessCATrustPath},
+			corev1.EnvVar{Name: "REQUESTS_CA_BUNDLE", Value: harnessCATrustPath},
+			corev1.EnvVar{Name: "TRUSSIUM_WORKER_CA_BUNDLE", Value: harnessCATrustPath},
 		)
 	}
 
@@ -249,7 +340,7 @@ func buildHarnessDeployment(runtimeResource *runtimev1alpha1.TrussiumRuntime) *a
 		strategy = appsv1.DeploymentStrategy{Type: appsv1.RecreateDeploymentStrategyType}
 	}
 
-	var initContainers []corev1.Container
+	initContainers := append([]corev1.Container(nil), trustInitContainers...)
 	if spec != nil && spec.Fleet != nil && spec.Fleet.Enabled &&
 		runtimeResource.Spec.MCPSandbox != nil && runtimeResource.Spec.MCPSandbox.Enabled &&
 		(spec.Fleet.AutoRegisterMCPSandbox == nil || *spec.Fleet.AutoRegisterMCPSandbox) {
@@ -260,7 +351,11 @@ func buildHarnessDeployment(runtimeResource *runtimev1alpha1.TrussiumRuntime) *a
 			{Name: "MCP_SANDBOX_NODE_ID", Value: mcpSandboxName(runtimeResource)},
 			{
 				Name:  "MCP_SANDBOX_URL",
-				Value: fmt.Sprintf("http://%s.%s.svc.cluster.local:%d/v1/mcp", mcpSandboxName(runtimeResource), runtimeResource.Namespace, desiredMCPSandboxPort(sandbox)),
+				Value: mcpSandboxServiceURL(runtimeResource),
+			},
+			{
+				Name:  "MCP_SANDBOX_CONFIRM_INSECURE_HTTP",
+				Value: strconv.FormatBool(sandbox.AllowInsecureHTTP && !mcpSandboxUsesTLS(sandbox)),
 			},
 			{
 				Name: mcpSandboxTokenEnvName,
@@ -350,16 +445,21 @@ func buildHarnessDeployment(runtimeResource *runtimev1alpha1.TrussiumRuntime) *a
 							LivenessProbe:  probe,
 							ReadinessProbe: probe,
 							Resources:      resources,
-							VolumeMounts: []corev1.VolumeMount{
+							VolumeMounts: append([]corev1.VolumeMount{
 								{Name: harnessDataVolumeName, MountPath: harnessDataMount},
 								{Name: harnessTmpVolumeName, MountPath: harnessTmpMount},
-							},
+							}, func() []corev1.VolumeMount {
+								if len(caRefs) == 0 {
+									return nil
+								}
+								return []corev1.VolumeMount{{Name: harnessCATrustVolume, MountPath: harnessCATrustMount, ReadOnly: true}}
+							}()...),
 						},
 					},
-					Volumes: []corev1.Volume{
+					Volumes: append([]corev1.Volume{
 						dataVolume,
 						{Name: harnessTmpVolumeName, VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}},
-					},
+					}, trustVolumes...),
 				},
 			},
 		},
