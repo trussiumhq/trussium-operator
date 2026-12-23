@@ -2441,6 +2441,7 @@ spec:
   approvalSecretRef:
     name: trussium-fleet-approval
     key: secret
+  allowInsecureHTTP: true
   enforceNetworkPolicy: true
 `, autoregSandboxName, harnessNamespace, harnessRuntimeName)
 				cmd = exec.Command("kubectl", "apply", "-f", "-")
