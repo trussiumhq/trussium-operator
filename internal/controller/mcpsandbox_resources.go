@@ -41,6 +41,8 @@ const (
 	mcpSandboxWorkspaceMount    = "/workspace"
 	mcpSandboxTLSSecretVolume   = "mcp-sandbox-tls"
 	mcpSandboxTLSMount          = "/etc/trussium/mcp-sandbox/tls"
+	tlsCertSecretKey            = "tls.crt"
+	tlsKeySecretKey             = "tls.key"
 	mcpSandboxStateMount        = "/var/lib/trussium-mcp-sandbox"
 	mcpSandboxStatePath         = mcpSandboxStateMount + "/approval-nonces.sqlite3"
 )
@@ -147,15 +149,15 @@ func buildMCPSandboxDeployment(runtimeResource *runtimev1alpha1.TrussiumRuntime)
 	if mcpSandboxUsesTLS(spec) {
 		tls := spec.TLS
 		env = append(env,
-			corev1.EnvVar{Name: "SANDBOX_TLS_CERTFILE", Value: mcpSandboxTLSMount + "/tls.crt"},
-			corev1.EnvVar{Name: "SANDBOX_TLS_KEYFILE", Value: mcpSandboxTLSMount + "/tls.key"},
+			corev1.EnvVar{Name: "SANDBOX_TLS_CERTFILE", Value: mcpSandboxTLSMount + "/" + tlsCertSecretKey},
+			corev1.EnvVar{Name: "SANDBOX_TLS_KEYFILE", Value: mcpSandboxTLSMount + "/" + tlsKeySecretKey},
 		)
 		volumes = append(volumes, corev1.Volume{Name: mcpSandboxTLSSecretVolume, VolumeSource: corev1.VolumeSource{
 			Secret: &corev1.SecretVolumeSource{
 				SecretName: tls.ServerSecretRef.Name,
 				Items: []corev1.KeyToPath{
-					{Key: "tls.crt", Path: "tls.crt"},
-					{Key: "tls.key", Path: "tls.key"},
+					{Key: tlsCertSecretKey, Path: tlsCertSecretKey},
+					{Key: tlsKeySecretKey, Path: tlsKeySecretKey},
 				},
 				DefaultMode: ptr.To(int32(0440)),
 			},

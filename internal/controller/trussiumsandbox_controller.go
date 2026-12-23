@@ -318,16 +318,16 @@ func (r *TrussiumSandboxReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 			}
 			if sbx.Spec.TLS != nil {
 				sandboxEnv = append(sandboxEnv,
-					corev1.EnvVar{Name: "SANDBOX_TLS_CERTFILE", Value: sandboxTLSMountPath + "/tls.crt"},
-					corev1.EnvVar{Name: "SANDBOX_TLS_KEYFILE", Value: sandboxTLSMountPath + "/tls.key"},
+					corev1.EnvVar{Name: "SANDBOX_TLS_CERTFILE", Value: sandboxTLSMountPath + "/" + tlsCertSecretKey},
+					corev1.EnvVar{Name: "SANDBOX_TLS_KEYFILE", Value: sandboxTLSMountPath + "/" + tlsKeySecretKey},
 				)
 				pod.Spec.Volumes = append(pod.Spec.Volumes, corev1.Volume{
 					Name: sandboxTLSVolumeName,
 					VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{
 						SecretName: sbx.Spec.TLS.ServerSecretRef.Name,
 						Items: []corev1.KeyToPath{
-							{Key: "tls.crt", Path: "tls.crt"},
-							{Key: "tls.key", Path: "tls.key"},
+							{Key: tlsCertSecretKey, Path: tlsCertSecretKey},
+							{Key: tlsKeySecretKey, Path: tlsKeySecretKey},
 						},
 					}},
 				})

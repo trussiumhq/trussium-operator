@@ -93,7 +93,7 @@ func TestBuildMCPSandboxTLSUsesSecretAndHTTPSURL(t *testing.T) {
 		Spec: runtimev1alpha1.TrussiumRuntimeSpec{MCPSandbox: &runtimev1alpha1.MCPSandboxSpec{
 			Enabled: true,
 			TLS: &runtimev1alpha1.MCPSandboxTLSSpec{
-				ServerSecretRef: runtimev1alpha1.NamedReference{Name: "sandbox-server-cert"},
+				ServerSecretRef: runtimev1alpha1.NamedReference{Name: testSandboxServerTLSSecretName},
 			},
 		}},
 	}
@@ -104,17 +104,17 @@ func TestBuildMCPSandboxTLSUsesSecretAndHTTPSURL(t *testing.T) {
 	}
 	var certSecretFound bool
 	for _, volume := range dep.Spec.Template.Spec.Volumes {
-		if volume.Name == mcpSandboxTLSSecretVolume && volume.Secret != nil && volume.Secret.SecretName == "sandbox-server-cert" {
-			certSecretFound = len(volume.Secret.Items) == 2 && volume.Secret.Items[0].Key == "tls.crt" && volume.Secret.Items[1].Key == "tls.key"
+		if volume.Name == mcpSandboxTLSSecretVolume && volume.Secret != nil && volume.Secret.SecretName == testSandboxServerTLSSecretName {
+			certSecretFound = len(volume.Secret.Items) == 2 && volume.Secret.Items[0].Key == tlsCertSecretKey && volume.Secret.Items[1].Key == tlsKeySecretKey
 		}
 	}
 	if !certSecretFound {
 		t.Fatal("expected tls.crt and tls.key to be mounted from the configured Secret")
 	}
-	if cert, ok := findEnvVar(container.Env, "SANDBOX_TLS_CERTFILE"); !ok || cert.Value != mcpSandboxTLSMount+"/tls.crt" {
+	if cert, ok := findEnvVar(container.Env, "SANDBOX_TLS_CERTFILE"); !ok || cert.Value != mcpSandboxTLSMount+"/"+tlsCertSecretKey {
 		t.Fatalf("unexpected SANDBOX_TLS_CERTFILE: %+v", cert)
 	}
-	if key, ok := findEnvVar(container.Env, "SANDBOX_TLS_KEYFILE"); !ok || key.Value != mcpSandboxTLSMount+"/tls.key" {
+	if key, ok := findEnvVar(container.Env, "SANDBOX_TLS_KEYFILE"); !ok || key.Value != mcpSandboxTLSMount+"/"+tlsKeySecretKey {
 		t.Fatalf("unexpected SANDBOX_TLS_KEYFILE: %+v", key)
 	}
 	if probe := container.ReadinessProbe; probe == nil || probe.HTTPGet == nil || probe.HTTPGet.Scheme != corev1.URISchemeHTTPS {
