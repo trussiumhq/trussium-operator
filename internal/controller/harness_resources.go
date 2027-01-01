@@ -35,7 +35,7 @@ import (
 
 const (
 	harnessDefaultRepo     = "ghcr.io/trussiumhq/trussium-agent-harness"
-	harnessDefaultTag      = "v0.48.0"
+	harnessDefaultTag      = "0.48.9"
 	harnessContainerName   = "harness"
 	harnessHTTPPort        = int32(8787)
 	harnessDataVolumeName  = "data"
