@@ -246,6 +246,7 @@ func TestReconcileMCPSandboxApprovalStateRequiresCompatibleImage(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{Name: testTrussiumRuntimeName, Namespace: testDefaultNamespace},
 		Spec: runtimev1alpha1.TrussiumRuntimeSpec{MCPSandbox: &runtimev1alpha1.MCPSandboxSpec{
 			Enabled:   true,
+			Image:     &runtimev1alpha1.RuntimeImageSpec{Repository: mcpSandboxDefaultRepo, Tag: ptr.To("v0.1.1")},
 			SecretRef: &runtimev1alpha1.SecretKeyReference{Name: testSandboxTokenSecretName, Key: mcpSandboxDefaultSecretKey},
 			ApprovalState: &runtimev1alpha1.MCPSandboxApprovalStateSpec{
 				Enabled: true, SecretRef: &runtimev1alpha1.SecretKeyReference{Name: testNodeApprovalSecretRef, Key: testSecretKey},
@@ -254,8 +255,20 @@ func TestReconcileMCPSandboxApprovalStateRequiresCompatibleImage(t *testing.T) {
 	}
 	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(rt).Build()
 	r := &TrussiumRuntimeReconciler{Client: c, Scheme: scheme}
-	if err := r.reconcileMCPSandbox(context.Background(), rt); err == nil || !strings.Contains(err.Error(), testDefaultNamespace) {
-		t.Fatalf("expected default image compatibility error, got %v", err)
+	if err := r.reconcileMCPSandbox(context.Background(), rt); err == nil || !strings.Contains(err.Error(), "v0.1.1") {
+		t.Fatalf("expected legacy v0.1.1 image compatibility error, got %v", err)
+	}
+
+	rt.Spec.MCPSandbox.Image = nil
+	if err := r.reconcileMCPSandbox(context.Background(), rt); err != nil {
+		t.Fatalf("expected default %s image to support approval state, got %v", mcpSandboxDefaultTag, err)
+	}
+	dep := &appsv1.Deployment{}
+	if err := c.Get(context.Background(), types.NamespacedName{Name: testMCPSandboxName, Namespace: testDefaultNamespace}, dep); err != nil {
+		t.Fatalf("expected Deployment to exist: %v", err)
+	}
+	if got, want := dep.Spec.Template.Spec.Containers[0].Image, mcpSandboxDefaultRepo+":"+mcpSandboxDefaultTag; got != want {
+		t.Fatalf("expected default sandbox image %q, got %q", want, got)
 	}
 }
 

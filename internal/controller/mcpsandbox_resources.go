@@ -33,7 +33,7 @@ import (
 
 const (
 	mcpSandboxDefaultRepo       = "ghcr.io/trussiumhq/trussium-mcp-sandbox"
-	mcpSandboxDefaultTag        = "v0.1.1"
+	mcpSandboxDefaultTag        = "v0.21.2"
 	mcpSandboxContainerName     = "mcp-sandbox"
 	mcpSandboxHTTPPort          = int32(8080)
 	mcpSandboxDefaultSecretName = "trussium-mcp-sandbox"

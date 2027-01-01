@@ -726,8 +726,8 @@ func (r *TrussiumRuntimeReconciler) reconcileMCPSandbox(
 		if state.SecretRef == nil {
 			return fmt.Errorf("mcpSandbox.approvalState.secretRef is required when approval-state persistence is enabled")
 		}
-		if spec := runtimeResource.Spec.MCPSandbox; spec.Image == nil || runtimeImage(*spec.Image) == mcpSandboxDefaultRepo+":"+mcpSandboxDefaultTag {
-			return fmt.Errorf("mcpSandbox.image must select a Sandbox release with durable approval-state support; the default %s image does not support it", mcpSandboxDefaultRepo+":"+mcpSandboxDefaultTag)
+		if spec := runtimeResource.Spec.MCPSandbox; spec.Image != nil && runtimeImage(*spec.Image) == mcpSandboxDefaultRepo+":v0.1.1" {
+			return fmt.Errorf("mcpSandbox.image must select a Sandbox release with durable approval-state support; %s does not support it", mcpSandboxDefaultRepo+":v0.1.1")
 		}
 		if state.ExistingClaim == "" {
 			claim, err := buildMCPSandboxApprovalStatePVC(runtimeResource)
