@@ -341,7 +341,7 @@ func (r *TrussiumSandboxReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 			}
 			pod.Spec.Containers = []corev1.Container{{
 				Name:         "sandbox",
-				Image:        "ghcr.io/trussiumhq/trussium-mcp-sandbox:latest",
+				Image:        mcpSandboxDefaultRepo + ":" + mcpSandboxDefaultTag,
 				Ports:        []corev1.ContainerPort{{ContainerPort: 8080}},
 				Env:          sandboxEnv,
 				VolumeMounts: volumeMounts,
