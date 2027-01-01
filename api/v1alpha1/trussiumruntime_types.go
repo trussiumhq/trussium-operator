@@ -549,7 +549,7 @@ type HarnessSpec struct {
 	// +optional
 	Enabled bool `json:"enabled,omitempty"`
 
-	// Image overrides the agent harness container image (defaults to ghcr.io/trussiumhq/trussium-agent-harness:v0.48.0).
+	// Image overrides the agent harness container image (defaults to ghcr.io/trussiumhq/trussium-agent-harness:0.48.9).
 	// +optional
 	Image *RuntimeImageSpec `json:"image,omitempty"`
 
