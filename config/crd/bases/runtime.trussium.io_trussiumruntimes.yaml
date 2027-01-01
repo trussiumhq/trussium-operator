@@ -455,7 +455,7 @@ spec:
                     type: boolean
                   image:
                     description: Image overrides the MCP sandbox container image (defaults
-                      to ghcr.io/trussiumhq/trussium-mcp-sandbox:v0.1.1).
+                      to ghcr.io/trussiumhq/trussium-mcp-sandbox:v0.21.2).
                     properties:
                       digest:
                         description: |-

@@ -432,7 +432,7 @@ type MCPSandboxSpec struct {
 	// +optional
 	Enabled bool `json:"enabled,omitempty"`
 
-	// Image overrides the MCP sandbox container image (defaults to ghcr.io/trussiumhq/trussium-mcp-sandbox:v0.1.1).
+	// Image overrides the MCP sandbox container image (defaults to ghcr.io/trussiumhq/trussium-mcp-sandbox:v0.21.2).
 	// +optional
 	Image *RuntimeImageSpec `json:"image,omitempty"`
 
