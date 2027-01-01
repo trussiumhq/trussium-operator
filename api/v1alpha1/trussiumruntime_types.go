@@ -447,6 +447,17 @@ type MCPSandboxSpec struct {
 	// +optional
 	SecretRef *SecretKeyReference `json:"secretRef,omitempty"`
 
+	// TLS configures HTTPS on the MCP Sandbox. The referenced server Secret must
+	// contain tls.crt and tls.key. The certificate SAN must include the
+	// generated Kubernetes Service DNS name for this Sandbox.
+	// +optional
+	TLS *MCPSandboxTLSSpec `json:"tls,omitempty"`
+
+	// AllowInsecureHTTP explicitly permits the managed Harness to connect to this
+	// Sandbox over unencrypted HTTP when TLS is not configured. Defaults to false.
+	// +optional
+	AllowInsecureHTTP bool `json:"allowInsecureHTTP,omitempty"`
+
 	// ScreenshotMaxDim sets SCREENSHOT_MAX_DIM for downscaling high-DPI PNG screenshots.
 	// +optional
 	// +kubebuilder:validation:Minimum=64
@@ -466,6 +477,21 @@ type MCPSandboxSpec struct {
 	ApprovalState *MCPSandboxApprovalStateSpec `json:"approvalState,omitempty"`
 }
 
+// MCPSandboxTLSSpec configures the MCP Sandbox server certificate and optional
+// private CA trust for the Harness.
+type MCPSandboxTLSSpec struct {
+	// ServerSecretRef references a Secret containing standard tls.crt and tls.key
+	// keys mounted into the MCP Sandbox container.
+	// +kubebuilder:validation:Required
+	ServerSecretRef NamedReference `json:"serverSecretRef"`
+
+	// CASecretRef optionally references a PEM CA certificate key used to issue
+	// the server certificate. The Harness adds this certificate to its existing
+	// public trust roots when verifying the Sandbox connection.
+	// +optional
+	CASecretRef *SecretKeyReference `json:"caSecretRef,omitempty"`
+}
+
 // HarnessNetworkPolicySpec configures ingress/egress isolation for the agent harness.
 type HarnessNetworkPolicySpec struct {
 	// Enabled creates a NetworkPolicy isolating the agent harness when true (default true).
@@ -474,13 +500,56 @@ type HarnessNetworkPolicySpec struct {
 	Enabled *bool `json:"enabled,omitempty"`
 }
 
+// HarnessPersistenceSpec configures durable storage for agent harness state
+// (database and fleet node registry).
+type HarnessPersistenceSpec struct {
+	// Enabled mounts a PersistentVolumeClaim at /var/lib/trussium-harness and
+	// uses the Recreate Deployment strategy.
+	// +optional
+	Enabled bool `json:"enabled,omitempty"`
+
+	// ExistingClaim uses a pre-created PVC instead of creating one.
+	// +optional
+	// +kubebuilder:validation:Pattern=`^$|^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$`
+	ExistingClaim string `json:"existingClaim,omitempty"`
+
+	// StorageClassName selects a StorageClass for a generated PVC. Empty uses the
+	// cluster default StorageClass.
+	// +optional
+	StorageClassName *string `json:"storageClassName,omitempty"`
+
+	// Size is the requested capacity for a generated PVC (default 1Gi).
+	// +optional
+	// +kubebuilder:default="1Gi"
+	// +kubebuilder:validation:Pattern=`^[1-9][0-9]*(Ki|Mi|Gi|Ti|Pi|Ei)$`
+	Size string `json:"size,omitempty"`
+}
+
+// HarnessFleetSpec configures fleet node registry seeding on the agent harness.
+type HarnessFleetSpec struct {
+	// Enabled enables fleet mode configuration on the agent harness.
+	// +optional
+	Enabled bool `json:"enabled,omitempty"`
+
+	// AutoRegisterMCPSandbox seeds the managed MCPSandbox into fleet_nodes.json
+	// via an initContainer when mcpSandbox.enabled is true (default true).
+	// +optional
+	// +kubebuilder:default=true
+	AutoRegisterMCPSandbox *bool `json:"autoRegisterMCPSandbox,omitempty"`
+
+	// ApprovalSecretRef references the Secret key providing FLEET_APPROVAL_SECRET
+	// for the seeded MCP sandbox node. Defaults to mcpSandbox.approvalState.secretRef.
+	// +optional
+	ApprovalSecretRef *SecretKeyReference `json:"approvalSecretRef,omitempty"`
+}
+
 // HarnessSpec defines an optional containerized trussium-agent-harness deployment.
 type HarnessSpec struct {
 	// Enabled deploys trussium-agent-harness alongside the Trussium runtime when true.
 	// +optional
 	Enabled bool `json:"enabled,omitempty"`
 
-	// Image overrides the agent harness container image (defaults to ghcr.io/trussiumhq/trussium-agent-harness:v0.48.0).
+	// Image overrides the agent harness container image (defaults to ghcr.io/trussiumhq/trussium-agent-harness:0.48.9).
 	// +optional
 	Image *RuntimeImageSpec `json:"image,omitempty"`
 
@@ -508,6 +577,19 @@ type HarnessSpec struct {
 	// NetworkPolicy configures optional NetworkPolicy isolation for agent harness Pods.
 	// +optional
 	NetworkPolicy *HarnessNetworkPolicySpec `json:"networkPolicy,omitempty"`
+
+	// Persistence configures optional durable PVC storage for agent harness state.
+	// +optional
+	Persistence *HarnessPersistenceSpec `json:"persistence,omitempty"`
+
+	// Fleet configures optional fleet node registry auto-registration.
+	// +optional
+	Fleet *HarnessFleetSpec `json:"fleet,omitempty"`
+
+	// AdditionalCASecretRef optionally adds a private CA PEM certificate to the
+	// Harness trust bundle for TLS peers. Public roots are retained.
+	// +optional
+	AdditionalCASecretRef *SecretKeyReference `json:"additionalCASecretRef,omitempty"`
 }
 
 // TrussiumRuntimeSpec defines the desired state of a Trussium runtime.

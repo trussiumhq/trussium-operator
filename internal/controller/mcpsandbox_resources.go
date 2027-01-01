@@ -33,12 +33,16 @@ import (
 
 const (
 	mcpSandboxDefaultRepo       = "ghcr.io/trussiumhq/trussium-mcp-sandbox"
-	mcpSandboxDefaultTag        = "v0.1.1"
+	mcpSandboxDefaultTag        = "v0.21.2"
 	mcpSandboxContainerName     = "mcp-sandbox"
 	mcpSandboxHTTPPort          = int32(8080)
 	mcpSandboxDefaultSecretName = "trussium-mcp-sandbox"
 	mcpSandboxDefaultSecretKey  = "token"
 	mcpSandboxWorkspaceMount    = "/workspace"
+	mcpSandboxTLSSecretVolume   = "mcp-sandbox-tls"
+	mcpSandboxTLSMount          = "/etc/trussium/mcp-sandbox/tls"
+	tlsCertSecretKey            = "tls.crt"
+	tlsKeySecretKey             = "tls.key"
 	mcpSandboxStateMount        = "/var/lib/trussium-mcp-sandbox"
 	mcpSandboxStatePath         = mcpSandboxStateMount + "/approval-nonces.sqlite3"
 )
@@ -88,6 +92,22 @@ func desiredMCPSandboxSecretRef(spec *runtimev1alpha1.MCPSandboxSpec) (string, s
 	return mcpSandboxDefaultSecretName, mcpSandboxDefaultSecretKey
 }
 
+func mcpSandboxUsesTLS(spec *runtimev1alpha1.MCPSandboxSpec) bool {
+	return spec != nil && spec.TLS != nil
+}
+
+func mcpSandboxScheme(spec *runtimev1alpha1.MCPSandboxSpec) string {
+	if mcpSandboxUsesTLS(spec) {
+		return "https"
+	}
+	return "http"
+}
+
+func mcpSandboxServiceURL(runtimeResource *runtimev1alpha1.TrussiumRuntime) string {
+	spec := runtimeResource.Spec.MCPSandbox
+	return fmt.Sprintf("%s://%s.%s.svc.cluster.local:%d/v1/mcp", mcpSandboxScheme(spec), mcpSandboxName(runtimeResource), runtimeResource.Namespace, desiredMCPSandboxPort(spec))
+}
+
 func mcpSandboxNetworkPolicyEnabled(spec *runtimev1alpha1.MCPSandboxSpec) bool {
 	if spec != nil && spec.NetworkPolicy != nil && spec.NetworkPolicy.Enabled != nil {
 		return *spec.NetworkPolicy.Enabled
@@ -105,8 +125,9 @@ func buildMCPSandboxDeployment(runtimeResource *runtimev1alpha1.TrussiumRuntime)
 
 	env := []corev1.EnvVar{
 		{Name: "WORKSPACE_ROOT", Value: mcpSandboxWorkspaceMount},
+		{Name: "SANDBOX_NODE_ID", Value: name},
 		{
-			Name: "MCP_SANDBOX_TOKEN",
+			Name: mcpSandboxTokenEnvName,
 			ValueFrom: &corev1.EnvVarSource{
 				SecretKeyRef: &corev1.SecretKeySelector{
 					LocalObjectReference: corev1.LocalObjectReference{Name: secretName},
@@ -125,15 +146,35 @@ func buildMCPSandboxDeployment(runtimeResource *runtimev1alpha1.TrussiumRuntime)
 		{Name: "workspace", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}},
 	}
 	volumeMounts := []corev1.VolumeMount{{Name: "workspace", MountPath: mcpSandboxWorkspaceMount}}
+	if mcpSandboxUsesTLS(spec) {
+		tls := spec.TLS
+		env = append(env,
+			corev1.EnvVar{Name: "SANDBOX_TLS_CERTFILE", Value: mcpSandboxTLSMount + "/" + tlsCertSecretKey},
+			corev1.EnvVar{Name: "SANDBOX_TLS_KEYFILE", Value: mcpSandboxTLSMount + "/" + tlsKeySecretKey},
+		)
+		volumes = append(volumes, corev1.Volume{Name: mcpSandboxTLSSecretVolume, VolumeSource: corev1.VolumeSource{
+			Secret: &corev1.SecretVolumeSource{
+				SecretName: tls.ServerSecretRef.Name,
+				Items: []corev1.KeyToPath{
+					{Key: tlsCertSecretKey, Path: tlsCertSecretKey},
+					{Key: tlsKeySecretKey, Path: tlsKeySecretKey},
+				},
+				DefaultMode: ptr.To(int32(0440)),
+			},
+		}})
+		volumeMounts = append(volumeMounts, corev1.VolumeMount{Name: mcpSandboxTLSSecretVolume, MountPath: mcpSandboxTLSMount, ReadOnly: true})
+	}
+	var approvalSecretAdded bool
 	if spec != nil && spec.ApprovalState != nil && spec.ApprovalState.Enabled {
 		state := spec.ApprovalState
 		if state.SecretRef != nil {
 			env = append(env, corev1.EnvVar{
-				Name: "SANDBOX_FLEET_APPROVAL_SECRET",
+				Name: envSandboxFleetApprovalSecret,
 				ValueFrom: &corev1.EnvVarSource{SecretKeyRef: &corev1.SecretKeySelector{
 					LocalObjectReference: corev1.LocalObjectReference{Name: state.SecretRef.Name}, Key: state.SecretRef.Key,
 				}},
 			})
+			approvalSecretAdded = true
 		}
 		claimName := state.ExistingClaim
 		if claimName == "" {
@@ -144,6 +185,16 @@ func buildMCPSandboxDeployment(runtimeResource *runtimev1alpha1.TrussiumRuntime)
 			PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: claimName},
 		}})
 		volumeMounts = append(volumeMounts, corev1.VolumeMount{Name: "approval-state", MountPath: mcpSandboxStateMount})
+	}
+	if !approvalSecretAdded {
+		if approvalRef := harnessFleetApprovalSecretRef(runtimeResource); approvalRef != nil {
+			env = append(env, corev1.EnvVar{
+				Name: envSandboxFleetApprovalSecret,
+				ValueFrom: &corev1.EnvVarSource{SecretKeyRef: &corev1.SecretKeySelector{
+					LocalObjectReference: corev1.LocalObjectReference{Name: approvalRef.Name}, Key: approvalRef.Key,
+				}},
+			})
+		}
 	}
 
 	var resources corev1.ResourceRequirements
@@ -160,6 +211,12 @@ func buildMCPSandboxDeployment(runtimeResource *runtimev1alpha1.TrussiumRuntime)
 			HTTPGet: &corev1.HTTPGetAction{
 				Path: healthLivePath,
 				Port: intstr.FromString(runtimeHTTPPortName),
+				Scheme: func() corev1.URIScheme {
+					if mcpSandboxUsesTLS(spec) {
+						return corev1.URISchemeHTTPS
+					}
+					return corev1.URISchemeHTTP
+				}(),
 			},
 		},
 		PeriodSeconds:    10,
@@ -304,6 +361,11 @@ func buildMCPSandboxNetworkPolicy(runtimeResource *runtimev1alpha1.TrussiumRunti
 						{
 							PodSelector: &metav1.LabelSelector{
 								MatchLabels: runtimeSelectorLabels(runtimeResource),
+							},
+						},
+						{
+							PodSelector: &metav1.LabelSelector{
+								MatchLabels: harnessSelectorLabels(runtimeResource),
 							},
 						},
 					},

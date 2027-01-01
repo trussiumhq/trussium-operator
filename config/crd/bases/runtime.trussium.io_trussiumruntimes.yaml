@@ -101,6 +101,28 @@ spec:
                 description: Harness configures an optional containerized trussium-agent-harness
                   deployment.
                 properties:
+                  additionalCASecretRef:
+                    description: |-
+                      AdditionalCASecretRef optionally adds a private CA PEM certificate to the
+                      Harness trust bundle for TLS peers. Public roots are retained.
+                    properties:
+                      key:
+                        description: Key is the key containing the credential value.
+                        maxLength: 253
+                        minLength: 1
+                        pattern: ^[A-Za-z0-9._-]+$
+                        type: string
+                      name:
+                        description: Name is the Secret name in the TrussiumRuntime
+                          namespace.
+                        maxLength: 253
+                        minLength: 1
+                        pattern: ^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$
+                        type: string
+                    required:
+                    - key
+                    - name
+                    type: object
                   codingModel:
                     description: CodingModel optionally sets TRUSSIUM_CODING_MODEL
                       on the agent harness container.
@@ -110,9 +132,46 @@ spec:
                     description: Enabled deploys trussium-agent-harness alongside
                       the Trussium runtime when true.
                     type: boolean
+                  fleet:
+                    description: Fleet configures optional fleet node registry auto-registration.
+                    properties:
+                      approvalSecretRef:
+                        description: |-
+                          ApprovalSecretRef references the Secret key providing FLEET_APPROVAL_SECRET
+                          for the seeded MCP sandbox node. Defaults to mcpSandbox.approvalState.secretRef.
+                        properties:
+                          key:
+                            description: Key is the key containing the credential
+                              value.
+                            maxLength: 253
+                            minLength: 1
+                            pattern: ^[A-Za-z0-9._-]+$
+                            type: string
+                          name:
+                            description: Name is the Secret name in the TrussiumRuntime
+                              namespace.
+                            maxLength: 253
+                            minLength: 1
+                            pattern: ^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$
+                            type: string
+                        required:
+                        - key
+                        - name
+                        type: object
+                      autoRegisterMCPSandbox:
+                        default: true
+                        description: |-
+                          AutoRegisterMCPSandbox seeds the managed MCPSandbox into fleet_nodes.json
+                          via an initContainer when mcpSandbox.enabled is true (default true).
+                        type: boolean
+                      enabled:
+                        description: Enabled enables fleet mode configuration on the
+                          agent harness.
+                        type: boolean
+                    type: object
                   image:
                     description: Image overrides the agent harness container image
-                      (defaults to ghcr.io/trussiumhq/trussium-agent-harness:v0.48.0).
+                      (defaults to ghcr.io/trussiumhq/trussium-agent-harness:0.48.9).
                     properties:
                       digest:
                         description: |-
@@ -163,6 +222,32 @@ spec:
                         description: Enabled creates a NetworkPolicy isolating the
                           agent harness when true (default true).
                         type: boolean
+                    type: object
+                  persistence:
+                    description: Persistence configures optional durable PVC storage
+                      for agent harness state.
+                    properties:
+                      enabled:
+                        description: |-
+                          Enabled mounts a PersistentVolumeClaim at /var/lib/trussium-harness and
+                          uses the Recreate Deployment strategy.
+                        type: boolean
+                      existingClaim:
+                        description: ExistingClaim uses a pre-created PVC instead
+                          of creating one.
+                        pattern: ^$|^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$
+                        type: string
+                      size:
+                        default: 1Gi
+                        description: Size is the requested capacity for a generated
+                          PVC (default 1Gi).
+                        pattern: ^[1-9][0-9]*(Ki|Mi|Gi|Ti|Pi|Ei)$
+                        type: string
+                      storageClassName:
+                        description: |-
+                          StorageClassName selects a StorageClass for a generated PVC. Empty uses the
+                          cluster default StorageClass.
+                        type: string
                     type: object
                   port:
                     default: 8787
@@ -310,6 +395,11 @@ spec:
                 description: MCPSandbox configures an optional containerized trussium-mcp-sandbox
                   deployment.
                 properties:
+                  allowInsecureHTTP:
+                    description: |-
+                      AllowInsecureHTTP explicitly permits the managed Harness to connect to this
+                      Sandbox over unencrypted HTTP when TLS is not configured. Defaults to false.
+                    type: boolean
                   approvalState:
                     description: ApprovalState optionally persists single-use fleet
                       approval nonce state.
@@ -511,6 +601,54 @@ spec:
                     required:
                     - key
                     - name
+                    type: object
+                  tls:
+                    description: |-
+                      TLS configures HTTPS on the MCP Sandbox. The referenced server Secret must
+                      contain tls.crt and tls.key. The certificate SAN must include the
+                      generated Kubernetes Service DNS name for this Sandbox.
+                    properties:
+                      caSecretRef:
+                        description: |-
+                          CASecretRef optionally references a PEM CA certificate key used to issue
+                          the server certificate. The Harness adds this certificate to its existing
+                          public trust roots when verifying the Sandbox connection.
+                        properties:
+                          key:
+                            description: Key is the key containing the credential
+                              value.
+                            maxLength: 253
+                            minLength: 1
+                            pattern: ^[A-Za-z0-9._-]+$
+                            type: string
+                          name:
+                            description: Name is the Secret name in the TrussiumRuntime
+                              namespace.
+                            maxLength: 253
+                            minLength: 1
+                            pattern: ^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$
+                            type: string
+                        required:
+                        - key
+                        - name
+                        type: object
+                      serverSecretRef:
+                        description: |-
+                          ServerSecretRef references a Secret containing standard tls.crt and tls.key
+                          keys mounted into the MCP Sandbox container.
+                        properties:
+                          name:
+                            description: Name is the name of the referenced object
+                              in the TrussiumRuntime namespace.
+                            maxLength: 253
+                            minLength: 1
+                            pattern: ^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$
+                            type: string
+                        required:
+                        - name
+                        type: object
+                    required:
+                    - serverSecretRef
                     type: object
                 type: object
                 x-kubernetes-validations:

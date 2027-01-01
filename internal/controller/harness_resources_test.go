@@ -18,6 +18,7 @@ package controller
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -33,7 +34,10 @@ import (
 	runtimev1alpha1 "github.com/trussiumhq/trussium-operator/api/v1alpha1"
 )
 
-const testHarnessName = "demo-harness"
+const (
+	testHarnessName         = "demo-harness"
+	testCustomSandboxSecret = "custom-sandbox-secret"
+)
 
 func findEnvVar(env []corev1.EnvVar, name string) (corev1.EnvVar, bool) {
 	for _, e := range env {
@@ -58,7 +62,7 @@ func newTestHarnessRuntime() *runtimev1alpha1.TrussiumRuntime {
 				Enabled: true,
 				Port:    ptr.To(int32(8088)),
 				SecretRef: &runtimev1alpha1.SecretKeyReference{
-					Name: "custom-sandbox-secret",
+					Name: testCustomSandboxSecret,
 					Key:  "api-token",
 				},
 			},
@@ -110,11 +114,12 @@ func TestBuildHarnessDeploymentEnv(t *testing.T) {
 	env := dep.Spec.Template.Spec.Containers[0].Env
 
 	expected := map[string]string{
-		"TRUSSIUM_URL":          "http://demo.trussium-system.svc.cluster.local:9000",
-		"TRUSSIUM_HARNESS_DB":   harnessDBPath,
-		"TRUSSIUM_CODING_MODEL": "qwen2.5-coder:32b",
-		"TRUSSIUM_VISION_MODEL": "llama3.2-vision:11b",
-		"MCP_SANDBOX_URL":       "http://demo-mcp-sandbox.trussium-system.svc.cluster.local:8088",
+		"TRUSSIUM_URL":                "http://demo.trussium-system.svc.cluster.local:9000",
+		"TRUSSIUM_HARNESS_DB":         harnessDBPath,
+		"TRUSSIUM_HARNESS_FLEET_FILE": harnessFleetFilePath,
+		"TRUSSIUM_CODING_MODEL":       "qwen2.5-coder:32b",
+		"TRUSSIUM_VISION_MODEL":       "llama3.2-vision:11b",
+		"MCP_SANDBOX_URL":             "http://demo-mcp-sandbox.trussium-system.svc.cluster.local:8088/v1/mcp",
 	}
 	for k, want := range expected {
 		if got, ok := findEnvVar(env, k); !ok || got.Value != want {
@@ -123,8 +128,53 @@ func TestBuildHarnessDeploymentEnv(t *testing.T) {
 	}
 	tokenEnv, ok := findEnvVar(env, "MCP_SANDBOX_TOKEN")
 	if !ok || tokenEnv.ValueFrom == nil || tokenEnv.ValueFrom.SecretKeyRef == nil ||
-		tokenEnv.ValueFrom.SecretKeyRef.Name != "custom-sandbox-secret" || tokenEnv.ValueFrom.SecretKeyRef.Key != "api-token" {
+		tokenEnv.ValueFrom.SecretKeyRef.Name != testCustomSandboxSecret || tokenEnv.ValueFrom.SecretKeyRef.Key != "api-token" {
 		t.Fatalf("unexpected MCP_SANDBOX_TOKEN env: %+v (ok=%t)", tokenEnv, ok)
+	}
+}
+
+func TestBuildHarnessDeploymentTLSUsesHTTPSAndAppendsPrivateCA(t *testing.T) {
+	rt := newTestHarnessRuntime()
+	rt.Spec.MCPSandbox.TLS = &runtimev1alpha1.MCPSandboxTLSSpec{
+		ServerSecretRef: runtimev1alpha1.NamedReference{Name: "sandbox-tls"},
+		CASecretRef:     &runtimev1alpha1.SecretKeyReference{Name: "sandbox-ca", Key: "ca.crt"},
+	}
+	rt.Spec.Harness.AdditionalCASecretRef = &runtimev1alpha1.SecretKeyReference{Name: "extra-ca", Key: "root.pem"}
+
+	dep := buildHarnessDeployment(rt)
+	main := dep.Spec.Template.Spec.Containers[0]
+	url, ok := findEnvVar(main.Env, "MCP_SANDBOX_URL")
+	if !ok || url.Value != "https://demo-mcp-sandbox.trussium-system.svc.cluster.local:8088/v1/mcp" {
+		t.Fatalf("expected HTTPS MCP endpoint, got %+v", url)
+	}
+	for _, name := range []string{"SSL_CERT_FILE", "REQUESTS_CA_BUNDLE", "TRUSSIUM_WORKER_CA_BUNDLE"} {
+		if env, ok := findEnvVar(main.Env, name); !ok || env.Value != harnessCATrustPath {
+			t.Fatalf("expected %s to point to appended CA bundle, got %+v", name, env)
+		}
+	}
+	if len(dep.Spec.Template.Spec.InitContainers) == 0 || dep.Spec.Template.Spec.InitContainers[0].Name != "build-ca-trust-bundle" {
+		t.Fatalf("expected CA trust init container, got %+v", dep.Spec.Template.Spec.InitContainers)
+	}
+	trustInit := dep.Spec.Template.Spec.InitContainers[0]
+	if trustInit.Command[0] != "python" || !strings.Contains(trustInit.Command[2], "certifi.where()") || !strings.Contains(trustInit.Command[2], "TRUSSIUM_EXTRA_CA_FILES") {
+		t.Fatalf("CA bundle builder must retain public certifi roots and append configured CA certificates: %q", trustInit.Command[2])
+	}
+	projected := false
+	for _, volume := range dep.Spec.Template.Spec.Volumes {
+		if volume.Name != harnessCAInputVolume || volume.Projected == nil {
+			continue
+		}
+		for _, source := range volume.Projected.Sources {
+			if source.Secret != nil && source.Secret.Name == "sandbox-ca" && source.Secret.Items[0].Key == "ca.crt" {
+				projected = true
+			}
+			if source.Secret != nil && source.Secret.Name == "extra-ca" && source.Secret.Items[0].Key == "root.pem" {
+				projected = true
+			}
+		}
+	}
+	if !projected {
+		t.Fatal("expected private CA Secret keys to be projected into the Harness trust init container")
 	}
 }
 
@@ -255,5 +305,63 @@ func TestReconcileHarnessLifecycle(t *testing.T) {
 	}
 	if err := c.Get(ctx, key, &networkingv1.NetworkPolicy{}); err == nil {
 		t.Fatal("expected NetworkPolicy to remain deleted when disabled")
+	}
+}
+
+func TestBuildHarnessPersistenceAndFleetSeed(t *testing.T) {
+	rt := newTestHarnessRuntime()
+	rt.Spec.Harness.Persistence = &runtimev1alpha1.HarnessPersistenceSpec{
+		Enabled: true,
+	}
+	rt.Spec.Harness.Fleet = &runtimev1alpha1.HarnessFleetSpec{
+		Enabled: true,
+		ApprovalSecretRef: &runtimev1alpha1.SecretKeyReference{
+			Name: "fleet-approval",
+			Key:  testSecretKey,
+		},
+	}
+
+	dep := buildHarnessDeployment(rt)
+	if dep.Spec.Strategy.Type != appsv1.RecreateDeploymentStrategyType {
+		t.Fatalf("expected Recreate strategy, got %q", dep.Spec.Strategy.Type)
+	}
+
+	var dataVol *corev1.Volume
+	for i := range dep.Spec.Template.Spec.Volumes {
+		if dep.Spec.Template.Spec.Volumes[i].Name == "data" {
+			dataVol = &dep.Spec.Template.Spec.Volumes[i]
+			break
+		}
+	}
+	if dataVol == nil || dataVol.PersistentVolumeClaim == nil || dataVol.PersistentVolumeClaim.ClaimName != "demo-harness-data" {
+		t.Fatalf("expected data PVC demo-harness-data, got %+v", dataVol)
+	}
+
+	if len(dep.Spec.Template.Spec.InitContainers) != 1 {
+		t.Fatalf("expected 1 initContainer, got %d", len(dep.Spec.Template.Spec.InitContainers))
+	}
+	ic := dep.Spec.Template.Spec.InitContainers[0]
+	if ic.Name != "seed-fleet-nodes" {
+		t.Fatalf("expected initContainer seed-fleet-nodes, got %q", ic.Name)
+	}
+	if ic.SecurityContext == nil || ic.SecurityContext.ReadOnlyRootFilesystem == nil || !*ic.SecurityContext.ReadOnlyRootFilesystem {
+		t.Fatalf("expected readOnlyRootFilesystem=true on initContainer, got %+v", ic.SecurityContext)
+	}
+	tokenEnv, ok := findEnvVar(ic.Env, "MCP_SANDBOX_TOKEN")
+	if !ok || tokenEnv.ValueFrom == nil || tokenEnv.ValueFrom.SecretKeyRef == nil || tokenEnv.ValueFrom.SecretKeyRef.Name != testCustomSandboxSecret {
+		t.Fatalf("unexpected MCP_SANDBOX_TOKEN on initContainer: %+v", tokenEnv)
+	}
+	approvalEnv, ok := findEnvVar(ic.Env, "FLEET_APPROVAL_SECRET")
+	if !ok || approvalEnv.ValueFrom == nil || approvalEnv.ValueFrom.SecretKeyRef == nil || approvalEnv.ValueFrom.SecretKeyRef.Name != "fleet-approval" {
+		t.Fatalf("unexpected FLEET_APPROVAL_SECRET on initContainer: %+v", approvalEnv)
+	}
+	nodeIDEnv, ok := findEnvVar(ic.Env, "MCP_SANDBOX_NODE_ID")
+	if !ok || nodeIDEnv.Value != "demo-mcp-sandbox" {
+		t.Fatalf("unexpected MCP_SANDBOX_NODE_ID on initContainer: %+v", nodeIDEnv)
+	}
+	mcpURLEnv, ok := findEnvVar(ic.Env, "MCP_SANDBOX_URL")
+	wantMCPURL := "http://demo-mcp-sandbox.trussium-system.svc.cluster.local:8088/v1/mcp"
+	if !ok || mcpURLEnv.Value != wantMCPURL {
+		t.Fatalf("expected MCP_SANDBOX_URL=%q on initContainer, got %+v (ok=%t)", wantMCPURL, mcpURLEnv, ok)
 	}
 }

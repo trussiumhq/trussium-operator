@@ -41,6 +41,26 @@ spec:
             description: TrussiumSandboxSpec defines the desired state of an isolated
               per-project sandbox.
             properties:
+              approvalSecretRef:
+                description: ApprovalSecretRef references the Secret key providing
+                  SANDBOX_FLEET_APPROVAL_SECRET.
+                properties:
+                  key:
+                    description: Key is the key containing the credential value.
+                    maxLength: 253
+                    minLength: 1
+                    pattern: ^[A-Za-z0-9._-]+$
+                    type: string
+                  name:
+                    description: Name is the Secret name in the TrussiumRuntime namespace.
+                    maxLength: 253
+                    minLength: 1
+                    pattern: ^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$
+                    type: string
+                required:
+                - key
+                - name
+                type: object
               branch:
                 description: Branch is the Git branch checked out on startup (defaults
                   to main).
@@ -68,6 +88,20 @@ spec:
                 - key
                 - name
                 type: object
+              harnessRef:
+                description: HarnessRef references the Trussium Harness instance allowed
+                  to connect to this sandbox.
+                properties:
+                  name:
+                    description: Name is the name of the referenced object in the
+                      TrussiumRuntime namespace.
+                    maxLength: 253
+                    minLength: 1
+                    pattern: ^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$
+                    type: string
+                required:
+                - name
+                type: object
               idleTimeoutSeconds:
                 description: IdleTimeoutSeconds controls automatic scale-to-zero /
                   cleanup after inactivity.
@@ -84,6 +118,25 @@ spec:
                 description: RepoURL is the Git repository cloned into WORKSPACE_ROOT
                   on startup.
                 type: string
+              tokenSecretRef:
+                description: TokenSecretRef references the Secret key providing MCP_SANDBOX_TOKEN.
+                properties:
+                  key:
+                    description: Key is the key containing the credential value.
+                    maxLength: 253
+                    minLength: 1
+                    pattern: ^[A-Za-z0-9._-]+$
+                    type: string
+                  name:
+                    description: Name is the Secret name in the TrussiumRuntime namespace.
+                    maxLength: 253
+                    minLength: 1
+                    pattern: ^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$
+                    type: string
+                required:
+                - key
+                - name
+                type: object
             required:
             - projectId
             type: object

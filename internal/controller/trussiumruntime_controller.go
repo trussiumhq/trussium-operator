@@ -726,8 +726,8 @@ func (r *TrussiumRuntimeReconciler) reconcileMCPSandbox(
 		if state.SecretRef == nil {
 			return fmt.Errorf("mcpSandbox.approvalState.secretRef is required when approval-state persistence is enabled")
 		}
-		if spec := runtimeResource.Spec.MCPSandbox; spec.Image == nil || runtimeImage(*spec.Image) == mcpSandboxDefaultRepo+":"+mcpSandboxDefaultTag {
-			return fmt.Errorf("mcpSandbox.image must select a Sandbox release with durable approval-state support; the default %s image does not support it", mcpSandboxDefaultRepo+":"+mcpSandboxDefaultTag)
+		if spec := runtimeResource.Spec.MCPSandbox; spec.Image != nil && runtimeImage(*spec.Image) == mcpSandboxDefaultRepo+":v0.1.1" {
+			return fmt.Errorf("mcpSandbox.image must select a Sandbox release with durable approval-state support; %s does not support it", mcpSandboxDefaultRepo+":v0.1.1")
 		}
 		if state.ExistingClaim == "" {
 			claim, err := buildMCPSandboxApprovalStatePVC(runtimeResource)
@@ -807,6 +807,24 @@ func (r *TrussiumRuntimeReconciler) reconcileHarness(
 			return err
 		}
 		return client.IgnoreNotFound(r.Delete(ctx, &networkingv1.NetworkPolicy{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns}}))
+	}
+
+	if p := runtimeResource.Spec.Harness.Persistence; p != nil && p.Enabled && p.ExistingClaim == "" {
+		claim, err := buildHarnessDataPVC(runtimeResource)
+		if err != nil {
+			return err
+		}
+		currentClaim := &corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{Name: claim.Name, Namespace: claim.Namespace}}
+		err = r.Get(ctx, client.ObjectKeyFromObject(currentClaim), currentClaim)
+		if apierrors.IsNotFound(err) {
+			if err := r.Create(ctx, claim); err != nil {
+				if !apierrors.IsAlreadyExists(err) {
+					return fmt.Errorf("create harness data PVC: %w", err)
+				}
+			}
+		} else if err != nil {
+			return fmt.Errorf("get harness data PVC: %w", err)
+		}
 	}
 
 	desiredDep := buildHarnessDeployment(runtimeResource)

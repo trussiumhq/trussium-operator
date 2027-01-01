@@ -42,6 +42,7 @@ const (
 	testTrussiumNamespace     = "trussium-system"
 	testNodeApprovalSecretRef = "node-approval"
 	testSecretKey             = "secret"
+	testApprovalSecretEnvName = "SANDBOX_FLEET_APPROVAL_SECRET"
 )
 
 func TestBuildMCPSandboxResources(t *testing.T) {
@@ -70,7 +71,7 @@ func TestBuildMCPSandboxResources(t *testing.T) {
 		t.Fatal("expected SCREENSHOT_MAX_DIM=1024 env var")
 	}
 	for _, e := range dep.Spec.Template.Spec.Containers[0].Env {
-		if e.Name == "SANDBOX_APPROVAL_STATE_PATH" || e.Name == "SANDBOX_FLEET_APPROVAL_SECRET" {
+		if e.Name == "SANDBOX_APPROVAL_STATE_PATH" || e.Name == testApprovalSecretEnvName {
 			t.Fatalf("approval state must be absent by default, found env %q", e.Name)
 		}
 	}
@@ -83,6 +84,82 @@ func TestBuildMCPSandboxResources(t *testing.T) {
 	np := buildMCPSandboxNetworkPolicy(rt)
 	if np.Name != testMCPSandboxName || len(np.Spec.Ingress) != 1 || len(np.Spec.Egress) != 2 {
 		t.Fatalf("unexpected NetworkPolicy spec: %+v", np.Spec)
+	}
+}
+
+func TestBuildMCPSandboxTLSUsesSecretAndHTTPSURL(t *testing.T) {
+	rt := &runtimev1alpha1.TrussiumRuntime{
+		ObjectMeta: metav1.ObjectMeta{Name: testTrussiumRuntimeName, Namespace: testTrussiumNamespace},
+		Spec: runtimev1alpha1.TrussiumRuntimeSpec{MCPSandbox: &runtimev1alpha1.MCPSandboxSpec{
+			Enabled: true,
+			TLS: &runtimev1alpha1.MCPSandboxTLSSpec{
+				ServerSecretRef: runtimev1alpha1.NamedReference{Name: testSandboxServerTLSSecretName},
+			},
+		}},
+	}
+	dep := buildMCPSandboxDeployment(rt)
+	container := dep.Spec.Template.Spec.Containers[0]
+	if !hasVolumeMount(container.VolumeMounts, mcpSandboxTLSSecretVolume, mcpSandboxTLSMount) {
+		t.Fatalf("expected TLS Secret mount at %s, got %+v", mcpSandboxTLSMount, container.VolumeMounts)
+	}
+	var certSecretFound bool
+	for _, volume := range dep.Spec.Template.Spec.Volumes {
+		if volume.Name == mcpSandboxTLSSecretVolume && volume.Secret != nil && volume.Secret.SecretName == testSandboxServerTLSSecretName {
+			certSecretFound = len(volume.Secret.Items) == 2 && volume.Secret.Items[0].Key == tlsCertSecretKey && volume.Secret.Items[1].Key == tlsKeySecretKey
+		}
+	}
+	if !certSecretFound {
+		t.Fatal("expected tls.crt and tls.key to be mounted from the configured Secret")
+	}
+	if cert, ok := findEnvVar(container.Env, "SANDBOX_TLS_CERTFILE"); !ok || cert.Value != mcpSandboxTLSMount+"/"+tlsCertSecretKey {
+		t.Fatalf("unexpected SANDBOX_TLS_CERTFILE: %+v", cert)
+	}
+	if key, ok := findEnvVar(container.Env, "SANDBOX_TLS_KEYFILE"); !ok || key.Value != mcpSandboxTLSMount+"/"+tlsKeySecretKey {
+		t.Fatalf("unexpected SANDBOX_TLS_KEYFILE: %+v", key)
+	}
+	if probe := container.ReadinessProbe; probe == nil || probe.HTTPGet == nil || probe.HTTPGet.Scheme != corev1.URISchemeHTTPS {
+		t.Fatalf("expected HTTPS readiness probe, got %+v", probe)
+	}
+	if got := mcpSandboxServiceURL(rt); got != "https://demo-mcp-sandbox.trussium-system.svc.cluster.local:8080/v1/mcp" {
+		t.Fatalf("expected HTTPS service URL, got %q", got)
+	}
+}
+
+func TestBuildMCPSandboxApprovalSecretFromHarnessFleet(t *testing.T) {
+	rt := &runtimev1alpha1.TrussiumRuntime{
+		ObjectMeta: metav1.ObjectMeta{Name: testTrussiumRuntimeName, Namespace: testTrussiumNamespace},
+		Spec: runtimev1alpha1.TrussiumRuntimeSpec{
+			Harness: &runtimev1alpha1.HarnessSpec{
+				Enabled: true,
+				Fleet: &runtimev1alpha1.HarnessFleetSpec{
+					Enabled: true,
+					ApprovalSecretRef: &runtimev1alpha1.SecretKeyReference{
+						Name: testNodeApprovalSecretRef,
+						Key:  testSecretKey,
+					},
+				},
+			},
+			MCPSandbox: &runtimev1alpha1.MCPSandboxSpec{
+				Enabled: true,
+			},
+		},
+	}
+
+	dep := buildMCPSandboxDeployment(rt)
+	env := dep.Spec.Template.Spec.Containers[0].Env
+	var count int
+	for _, e := range env {
+		if e.Name == testApprovalSecretEnvName {
+			count++
+			if e.ValueFrom == nil || e.ValueFrom.SecretKeyRef == nil ||
+				e.ValueFrom.SecretKeyRef.Name != testNodeApprovalSecretRef ||
+				e.ValueFrom.SecretKeyRef.Key != testSecretKey {
+				t.Fatalf("unexpected SANDBOX_FLEET_APPROVAL_SECRET env: %+v", e)
+			}
+		}
+	}
+	if count != 1 {
+		t.Fatalf("expected exactly 1 SANDBOX_FLEET_APPROVAL_SECRET env var, got %d", count)
 	}
 }
 
@@ -129,7 +206,7 @@ func TestReconcileMCPSandboxLifecycle(t *testing.T) {
 	}
 	var sawApprovalSecret, sawStatePath bool
 	for _, env := range dep.Spec.Template.Spec.Containers[0].Env {
-		if env.Name == "SANDBOX_FLEET_APPROVAL_SECRET" && env.ValueFrom != nil && env.ValueFrom.SecretKeyRef != nil && env.ValueFrom.SecretKeyRef.Name == testNodeApprovalSecretRef {
+		if env.Name == testApprovalSecretEnvName && env.ValueFrom != nil && env.ValueFrom.SecretKeyRef != nil && env.ValueFrom.SecretKeyRef.Name == testNodeApprovalSecretRef {
 			sawApprovalSecret = true
 		}
 		if env.Name == "SANDBOX_APPROVAL_STATE_PATH" && env.Value == mcpSandboxStatePath {
@@ -169,7 +246,8 @@ func TestReconcileMCPSandboxApprovalStateRequiresCompatibleImage(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{Name: testTrussiumRuntimeName, Namespace: testDefaultNamespace},
 		Spec: runtimev1alpha1.TrussiumRuntimeSpec{MCPSandbox: &runtimev1alpha1.MCPSandboxSpec{
 			Enabled:   true,
-			SecretRef: &runtimev1alpha1.SecretKeyReference{Name: "sandbox-token", Key: mcpSandboxDefaultSecretKey},
+			Image:     &runtimev1alpha1.RuntimeImageSpec{Repository: mcpSandboxDefaultRepo, Tag: ptr.To("v0.1.1")},
+			SecretRef: &runtimev1alpha1.SecretKeyReference{Name: testSandboxTokenSecretName, Key: mcpSandboxDefaultSecretKey},
 			ApprovalState: &runtimev1alpha1.MCPSandboxApprovalStateSpec{
 				Enabled: true, SecretRef: &runtimev1alpha1.SecretKeyReference{Name: testNodeApprovalSecretRef, Key: testSecretKey},
 			},
@@ -177,8 +255,20 @@ func TestReconcileMCPSandboxApprovalStateRequiresCompatibleImage(t *testing.T) {
 	}
 	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(rt).Build()
 	r := &TrussiumRuntimeReconciler{Client: c, Scheme: scheme}
-	if err := r.reconcileMCPSandbox(context.Background(), rt); err == nil || !strings.Contains(err.Error(), testDefaultNamespace) {
-		t.Fatalf("expected default image compatibility error, got %v", err)
+	if err := r.reconcileMCPSandbox(context.Background(), rt); err == nil || !strings.Contains(err.Error(), "v0.1.1") {
+		t.Fatalf("expected legacy v0.1.1 image compatibility error, got %v", err)
+	}
+
+	rt.Spec.MCPSandbox.Image = nil
+	if err := r.reconcileMCPSandbox(context.Background(), rt); err != nil {
+		t.Fatalf("expected default %s image to support approval state, got %v", mcpSandboxDefaultTag, err)
+	}
+	dep := &appsv1.Deployment{}
+	if err := c.Get(context.Background(), types.NamespacedName{Name: testMCPSandboxName, Namespace: testDefaultNamespace}, dep); err != nil {
+		t.Fatalf("expected Deployment to exist: %v", err)
+	}
+	if got, want := dep.Spec.Template.Spec.Containers[0].Image, mcpSandboxDefaultRepo+":"+mcpSandboxDefaultTag; got != want {
+		t.Fatalf("expected default sandbox image %q, got %q", want, got)
 	}
 }
 
