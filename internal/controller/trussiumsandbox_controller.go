@@ -34,6 +34,8 @@ const (
 	harnessFleetFinalizer         = "runtime.trussium.io/harness-fleet-cleanup"
 	defaultHarnessHTTPTimeout     = 5 * time.Second
 	harnessFleetRequeueInterval   = 10 * time.Second
+	sandboxTLSVolumeName          = "sandbox-tls"
+	sandboxTLSMountPath           = "/etc/trussium/mcp-sandbox/tls"
 )
 
 const gitCloneScript = `set -eu
@@ -118,7 +120,11 @@ func harnessNodesBaseURL(sbx *runtimev1alpha1.TrussiumSandbox) string {
 }
 
 func sandboxEndpointURL(sbx *runtimev1alpha1.TrussiumSandbox) string {
-	return fmt.Sprintf("http://%s.%s.svc.cluster.local:8080/v1/mcp", sbx.Name, sbx.Namespace)
+	scheme := "http"
+	if sbx.Spec.TLS != nil {
+		scheme = "https"
+	}
+	return fmt.Sprintf("%s://%s.%s.svc.cluster.local:8080/v1/mcp", scheme, sbx.Name, sbx.Namespace)
 }
 
 func (r *TrussiumSandboxReconciler) readSecretKey(ctx context.Context, namespace string, ref *runtimev1alpha1.SecretKeyReference) (string, error) {
@@ -154,7 +160,7 @@ func (r *TrussiumSandboxReconciler) registerHarnessNode(ctx context.Context, sbx
 		MCPURL:              sandboxEndpointURL(sbx),
 		MCPToken:            token,
 		ApprovalSecret:      approvalSecret,
-		ConfirmInsecureHTTP: true,
+		ConfirmInsecureHTTP: sbx.Spec.AllowInsecureHTTP && sbx.Spec.TLS == nil,
 		Tags:                []string{"kubernetes", "sandbox"},
 	}
 	body, err := json.Marshal(payload)
@@ -310,12 +316,38 @@ func (r *TrussiumSandboxReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 					},
 				})
 			}
+			if sbx.Spec.TLS != nil {
+				sandboxEnv = append(sandboxEnv,
+					corev1.EnvVar{Name: "SANDBOX_TLS_CERTFILE", Value: sandboxTLSMountPath + "/" + tlsCertSecretKey},
+					corev1.EnvVar{Name: "SANDBOX_TLS_KEYFILE", Value: sandboxTLSMountPath + "/" + tlsKeySecretKey},
+				)
+				pod.Spec.Volumes = append(pod.Spec.Volumes, corev1.Volume{
+					Name: sandboxTLSVolumeName,
+					VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{
+						SecretName: sbx.Spec.TLS.ServerSecretRef.Name,
+						Items: []corev1.KeyToPath{
+							{Key: tlsCertSecretKey, Path: tlsCertSecretKey},
+							{Key: tlsKeySecretKey, Path: tlsKeySecretKey},
+						},
+					}},
+				})
+				volumeMounts = append(volumeMounts, corev1.VolumeMount{
+					Name: sandboxTLSVolumeName, MountPath: sandboxTLSMountPath, ReadOnly: true,
+				})
+			}
+			probeScheme := corev1.URISchemeHTTP
+			if sbx.Spec.TLS != nil {
+				probeScheme = corev1.URISchemeHTTPS
+			}
 			pod.Spec.Containers = []corev1.Container{{
 				Name:         "sandbox",
 				Image:        "ghcr.io/trussiumhq/trussium-mcp-sandbox:latest",
 				Ports:        []corev1.ContainerPort{{ContainerPort: 8080}},
 				Env:          sandboxEnv,
 				VolumeMounts: volumeMounts,
+				ReadinessProbe: &corev1.Probe{ProbeHandler: corev1.ProbeHandler{HTTPGet: &corev1.HTTPGetAction{
+					Path: "/health/live", Port: intstr.FromInt(8080), Scheme: probeScheme,
+				}}},
 			}}
 		}
 		return controllerutil.SetControllerReference(&sbx, pod, r.Scheme)

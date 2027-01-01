@@ -2029,7 +2029,7 @@ spec:
 				} `json:"spec"`
 			}
 			Eventually(func(g Gomega) {
-				cmd := exec.Command("kubectl", "get", "pod", sandboxName, "-n", sandboxNamespace, "-o", "json")
+				cmd := exec.Command("kubectl", "get", "pod", sandboxName, "-n", sandboxNamespace, "--request-timeout=20s", "-o", "json")
 				output, err := utils.Run(cmd)
 				g.Expect(err).NotTo(HaveOccurred())
 				g.Expect(json.Unmarshal([]byte(output), &podSpec)).To(Succeed())
@@ -2441,6 +2441,7 @@ spec:
   approvalSecretRef:
     name: trussium-fleet-approval
     key: secret
+  allowInsecureHTTP: true
   enforceNetworkPolicy: true
 `, autoregSandboxName, harnessNamespace, harnessRuntimeName)
 				cmd = exec.Command("kubectl", "apply", "-f", "-")

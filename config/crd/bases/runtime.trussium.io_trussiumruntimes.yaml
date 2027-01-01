@@ -101,6 +101,28 @@ spec:
                 description: Harness configures an optional containerized trussium-agent-harness
                   deployment.
                 properties:
+                  additionalCASecretRef:
+                    description: |-
+                      AdditionalCASecretRef optionally adds a private CA PEM certificate to the
+                      Harness trust bundle for TLS peers. Public roots are retained.
+                    properties:
+                      key:
+                        description: Key is the key containing the credential value.
+                        maxLength: 253
+                        minLength: 1
+                        pattern: ^[A-Za-z0-9._-]+$
+                        type: string
+                      name:
+                        description: Name is the Secret name in the TrussiumRuntime
+                          namespace.
+                        maxLength: 253
+                        minLength: 1
+                        pattern: ^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$
+                        type: string
+                    required:
+                    - key
+                    - name
+                    type: object
                   codingModel:
                     description: CodingModel optionally sets TRUSSIUM_CODING_MODEL
                       on the agent harness container.
@@ -373,6 +395,11 @@ spec:
                 description: MCPSandbox configures an optional containerized trussium-mcp-sandbox
                   deployment.
                 properties:
+                  allowInsecureHTTP:
+                    description: |-
+                      AllowInsecureHTTP explicitly permits the managed Harness to connect to this
+                      Sandbox over unencrypted HTTP when TLS is not configured. Defaults to false.
+                    type: boolean
                   approvalState:
                     description: ApprovalState optionally persists single-use fleet
                       approval nonce state.
@@ -574,6 +601,54 @@ spec:
                     required:
                     - key
                     - name
+                    type: object
+                  tls:
+                    description: |-
+                      TLS configures HTTPS on the MCP Sandbox. The referenced server Secret must
+                      contain tls.crt and tls.key. The certificate SAN must include the
+                      generated Kubernetes Service DNS name for this Sandbox.
+                    properties:
+                      caSecretRef:
+                        description: |-
+                          CASecretRef optionally references a PEM CA certificate key used to issue
+                          the server certificate. The Harness adds this certificate to its existing
+                          public trust roots when verifying the Sandbox connection.
+                        properties:
+                          key:
+                            description: Key is the key containing the credential
+                              value.
+                            maxLength: 253
+                            minLength: 1
+                            pattern: ^[A-Za-z0-9._-]+$
+                            type: string
+                          name:
+                            description: Name is the Secret name in the TrussiumRuntime
+                              namespace.
+                            maxLength: 253
+                            minLength: 1
+                            pattern: ^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$
+                            type: string
+                        required:
+                        - key
+                        - name
+                        type: object
+                      serverSecretRef:
+                        description: |-
+                          ServerSecretRef references a Secret containing standard tls.crt and tls.key
+                          keys mounted into the MCP Sandbox container.
+                        properties:
+                          name:
+                            description: Name is the name of the referenced object
+                              in the TrussiumRuntime namespace.
+                            maxLength: 253
+                            minLength: 1
+                            pattern: ^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$
+                            type: string
+                        required:
+                        - name
+                        type: object
+                    required:
+                    - serverSecretRef
                     type: object
                 type: object
                 x-kubernetes-validations:
