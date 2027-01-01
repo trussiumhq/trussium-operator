@@ -28,6 +28,7 @@ const testSandboxServerTLSSecretName = "sandbox-server-cert"
 
 const (
 	testSandboxName               = "sbx-test"
+	testSandboxRepoURL            = "https://github.com/trussiumhq/trussium.git"
 	testSandboxRepoName           = "sbx-repo"
 	testSandboxDefaultBranchName  = "sbx-default-branch"
 	testSandboxFleetName          = "sbx-fleet"
@@ -119,7 +120,7 @@ func TestTrussiumSandboxReconcilerGitCloneInitContainer(t *testing.T) {
 		},
 		Spec: runtimev1alpha1.TrussiumSandboxSpec{
 			ProjectID: "proj-repo",
-			RepoURL:   "https://github.com/trussiumhq/trussium.git",
+			RepoURL:   testSandboxRepoURL,
 			Branch:    "feature/test",
 			GitTokenSecretRef: &runtimev1alpha1.SecretKeyReference{
 				Name: "git-creds",
@@ -208,7 +209,7 @@ func TestTrussiumSandboxHostedReviewMountAndCredentials(t *testing.T) {
 			Namespace:   testTrussiumNamespace,
 			Annotations: map[string]string{"runtime.trussium.io/workspace-review": "true"},
 		},
-		Spec: runtimev1alpha1.TrussiumSandboxSpec{RepoURL: "https://github.com/trussiumhq/trussium.git"},
+		Spec: runtimev1alpha1.TrussiumSandboxSpec{RepoURL: testSandboxRepoURL},
 	}
 	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(sbx).WithStatusSubresource(sbx).Build()
 	rec := &TrussiumSandboxReconciler{Client: cl, Scheme: scheme}
@@ -232,7 +233,7 @@ func TestTrussiumSandboxHostedReviewMountAndCredentials(t *testing.T) {
 		t.Fatalf("expected a clone and runtime container, got %+v", pod.Spec)
 	}
 	clone := pod.Spec.InitContainers[0]
-	runtime := pod.Spec.Containers[0]
+	sandboxContainer := pod.Spec.Containers[0]
 	target, ok := envVarByName(clone.Env, "GIT_CLONE_TARGET")
 	if !ok || target.Value != "/workspace/checkout" {
 		t.Fatalf("expected Git to own the checkout directory, got %+v", target)
@@ -240,11 +241,11 @@ func TestTrussiumSandboxHostedReviewMountAndCredentials(t *testing.T) {
 	if _, ok := envVarByName(clone.Env, "SANDBOX_REVIEW_TOKEN"); ok {
 		t.Fatal("the clone container must not receive the review credential")
 	}
-	if len(runtime.VolumeMounts) != 1 || runtime.VolumeMounts[0].MountPath != "/workspace" ||
-		runtime.VolumeMounts[0].SubPath != "checkout" {
-		t.Fatalf("expected the checkout to be mounted at /workspace, got %+v", runtime.VolumeMounts)
+	if len(sandboxContainer.VolumeMounts) != 1 || sandboxContainer.VolumeMounts[0].MountPath != "/workspace" ||
+		sandboxContainer.VolumeMounts[0].SubPath != "checkout" {
+		t.Fatalf("expected the checkout to be mounted at /workspace, got %+v", sandboxContainer.VolumeMounts)
 	}
-	review, ok := envVarByName(runtime.Env, "SANDBOX_REVIEW_TOKEN")
+	review, ok := envVarByName(sandboxContainer.Env, "SANDBOX_REVIEW_TOKEN")
 	if !ok || review.Value != "" || review.ValueFrom == nil || review.ValueFrom.SecretKeyRef == nil {
 		t.Fatalf("expected SANDBOX_REVIEW_TOKEN to use a Secret reference, got %+v", review.ValueFrom)
 	}
@@ -266,7 +267,7 @@ func TestTrussiumSandboxReconcilerGitCloneWithoutBranchAndCustomImage(t *testing
 		},
 		Spec: runtimev1alpha1.TrussiumSandboxSpec{
 			ProjectID: "proj-default",
-			RepoURL:   "https://github.com/trussiumhq/trussium.git",
+			RepoURL:   testSandboxRepoURL,
 		},
 	}
 
