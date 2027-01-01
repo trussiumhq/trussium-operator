@@ -217,27 +217,27 @@ func buildHarnessTrustInitContainer(runtimeResource *runtimev1alpha1.TrussiumRun
 		paths = append(paths, harnessCAInputMount+"/"+path)
 	}
 	return corev1.Container{
-			Name:            "build-ca-trust-bundle",
-			Image:           image,
-			ImagePullPolicy: pullPolicy,
-			Command:         []string{"python", "-c", harnessTrustBundleScript},
-			SecurityContext: &corev1.SecurityContext{
-				AllowPrivilegeEscalation: ptr.To(false),
-				ReadOnlyRootFilesystem:   ptr.To(true),
-				Capabilities:             &corev1.Capabilities{Drop: []corev1.Capability{capabilityAll}},
-			},
-			Env: []corev1.EnvVar{
-				{Name: "TRUSSIUM_EXTRA_CA_FILES", Value: strings.Join(paths, string(os.PathListSeparator))},
-				{Name: "TRUSSIUM_CA_BUNDLE_OUTPUT", Value: harnessCATrustPath},
-			},
-			VolumeMounts: []corev1.VolumeMount{
-				{Name: harnessCAInputVolume, MountPath: harnessCAInputMount, ReadOnly: true},
-				{Name: harnessCATrustVolume, MountPath: harnessCATrustMount},
-			},
-		}, []corev1.Volume{
-			{Name: harnessCAInputVolume, VolumeSource: corev1.VolumeSource{Projected: &corev1.ProjectedVolumeSource{Sources: items}}},
-			{Name: harnessCATrustVolume, VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}},
-		}
+		Name:            "build-ca-trust-bundle",
+		Image:           image,
+		ImagePullPolicy: pullPolicy,
+		Command:         []string{"python", "-c", harnessTrustBundleScript},
+		SecurityContext: &corev1.SecurityContext{
+			AllowPrivilegeEscalation: ptr.To(false),
+			ReadOnlyRootFilesystem:   ptr.To(true),
+			Capabilities:             &corev1.Capabilities{Drop: []corev1.Capability{capabilityAll}},
+		},
+		Env: []corev1.EnvVar{
+			{Name: "TRUSSIUM_EXTRA_CA_FILES", Value: strings.Join(paths, string(os.PathListSeparator))},
+			{Name: "TRUSSIUM_CA_BUNDLE_OUTPUT", Value: harnessCATrustPath},
+		},
+		VolumeMounts: []corev1.VolumeMount{
+			{Name: harnessCAInputVolume, MountPath: harnessCAInputMount, ReadOnly: true},
+			{Name: harnessCATrustVolume, MountPath: harnessCATrustMount},
+		},
+	}, []corev1.Volume{
+		{Name: harnessCAInputVolume, VolumeSource: corev1.VolumeSource{Projected: &corev1.ProjectedVolumeSource{Sources: items}}},
+		{Name: harnessCATrustVolume, VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}},
+	}
 }
 
 func buildHarnessDeployment(runtimeResource *runtimev1alpha1.TrussiumRuntime) *appsv1.Deployment {
