@@ -258,6 +258,22 @@ See:
 - [docs/UPGRADES.md](docs/UPGRADES.md)
 - [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md)
 
+## Hosted sandbox repository review
+
+The Cloud API can enable uncommitted changes review for new repository backed
+`TrussiumSandbox` resources. It sets the
+`runtime.trussium.io/workspace-review: "true"` annotation and creates the
+`<sandbox-name>-review-token` Secret in the sandbox namespace. The operator
+injects its required `token` key into the Sandbox container as
+`SANDBOX_REVIEW_TOKEN`.
+
+Deploy an operator and Sandbox image that support workspace review before
+setting `SANDBOX_WORKSPACE_REVIEW_ENABLED=true` on the Cloud API. The clone
+container and Sandbox use the same nonroot user on review workspaces.
+Custom `SANDBOX_GIT_IMAGE` images must support running as UID and GID 10001.
+Existing sandbox pods retain their workspace. Save any uncommitted edits
+before moving to a new sandbox with review enabled.
+
 ## Optional MCP Sandbox
 
 Set `spec.mcpSandbox.enabled: true` on a `TrussiumRuntime` to reconcile a
